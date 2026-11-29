@@ -88,11 +88,12 @@ it implicates, and for a must-fix states the *right shape*, because rejection
 without direction wastes the next turn.
 
 The critic reviews against execution and the written plan, never abstract taste;
-it blocks only on high-confidence `[must-fix]`s and routes ambiguous calls to a
-human. It runs **one round, then hands to a human** — if a second round is needed
-after the author addresses it, that itself is the signal a human should decide.
-Don't loop twice; don't burn human attention on what a gate could catch; don't
-burn infinite tokens on AI ping-pong. The mandatory Astra review in [shipping.md](shipping.md)
+it blocks only on likely or very likely `[must-fix]`s ([likelihood.md](likelihood.md)).
+It runs **one round, then checks the fixes once**. A finding still unfixed after
+that goes to a human only when it is likely or very likely; anything lower ships
+as a build note. The other calls that wait for the owner are in
+[owner-calls.md](owner-calls.md). Don't loop again; don't burn human attention on
+what a gate could catch; don't burn infinite tokens on AI ping-pong. The mandatory Astra review in [shipping.md](shipping.md)
 is a gate, not this critic: each "do not merge" names a P1 it reproduced or showed from the
 code, or an earlier P1 that isn't fixed. It runs at most twice; shipping.md says what happens
 after the second "do not merge". Earlier P2s are reported again but never block.

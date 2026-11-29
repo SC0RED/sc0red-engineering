@@ -13,7 +13,7 @@ The board is the state. Every two minutes, Patch's `board-check` schedule rule r
 |---|---|---|---|
 | New → Triage | Patch | `triage-<board>` | `board.rate_value` (the issue's `## Business value` section and the Business Value field, per that board's guide; → Backlog), or `board.block` |
 | Plan → Planning | Patch | `plan` | `board.submit_plan` (→ Plan Review), `board.propose_split`, or `board.block` |
-| Plan Review | Scarlett | `plan-review` | `board.post_verdict` (approve stays for the owner) |
+| Plan Review | Scarlett | `plan-review` | `board.post_verdict` (approve → Ready for Development) |
 | Ready for Development → In Development | Patch | `build` | `board.open_for_review` (→ Code Review) |
 | Code Review | Scarlett | `code-review` | read-only review (diff, Astra, GitHub CI; she never runs the PR's code), then `scarlett/review/<base>` posted by `scarlett.post_review` (the gate's `scarlett-review`; only Scarlett's code-review stage holds it), or `board.block` with the findings |
 | Code Review | Patch | `code-review` | merge through the gate once Scarlett's status is on the head, deploy watched, then `board.merged` |
@@ -27,7 +27,7 @@ Each board rates with its own guide. A board's `Triage` stage in `boards.json` n
 
 Triage is the cheap stage: Sonnet at low effort, 15 turns, a 10-minute timeout and a read-only run token. The sweep dispatches it after every other stage, so with Patch's one slot per board a plan or build waits behind at most one triage run. A rating is a proposal: the owner changes the Business Value field on the board, and a level already there stands (`board.rate_value` refuses a different one).
 
-The owner's gate is the plan: he moves a card from Plan Review to Ready for Development himself, and no agent tool can make that move. PRs have no per-PR human approval; they merge when the gate's and GitHub's rules are met, and Scarlett's status stands for green CI (which runs bare `make`) and her Astra "merge" on that head. Only Scarlett posts it; the gate's merge checks that GitHub shows it.
+Plans have no human gate (owner 11/28): Scarlett's approval moves the card to Ready for Development, and a split puts its sub-issues in Plan and closes the parent. A card stops for the owner only in the cases in `shared/owner-calls.md`: a finding rated likely or very likely still open at the plan-review round cap, or one owner-only call (money, family or staff copy, clinical judgment, policy) asked as one question with a recommendation through `board.block`. PRs have no per-PR human approval; they merge when the gate's and GitHub's rules are met, and Scarlett's status stands for green CI (which runs bare `make`) and her Astra "merge" on that head. Only Scarlett posts it; the gate's merge checks that GitHub shows it.
 
 Each stage's tool allowlist holds only that stage's board moves. Patch's own run token has no Projects permission, so the board tools are the only way a card moves. Every stage rule sets `runTimeoutSecs`, and a failed or timed-out run is re-dispatched once by the sweep, then blocked with the reason.
 

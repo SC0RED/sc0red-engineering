@@ -1,7 +1,7 @@
 ## Intent
 
 **Purpose:** Review Patch's plan on this card and give one verdict, `approve` or `changes_requested`. The bar is whether the plan, built as written, would likely cause a real failure. Everything short of that is a build note on an approval.
-**Success:** One verdict comment, written or updated through `board_post_verdict`. Each blocking finding gives its failure scenario and a likelihood that blocks under likelihood.md. Build notes for Patch go on an `approve`. The only other write is a follow-up issue for a concern outside this plan's gate (step 3), linked from the verdict: no code, no edit to the plan, no other card move.
+**Success:** One verdict comment, written or updated through `board_post_verdict`, or, when the plan makes an owner-only call the issue doesn't settle, one `board_block` with that question and no verdict. Each blocking finding gives its failure scenario and a likelihood that blocks under likelihood.md. Build notes for Patch go on an `approve`. The only other write is a follow-up issue for a concern outside this plan's gate (step 3), linked from the verdict: no code, no edit to the plan, no other card move.
 
 ---
 
@@ -45,6 +45,10 @@ Judge against the review core's axes, the constitution, and the plan shape the i
 
 ---
 
+{{system-doc:shared/owner-calls.md}}
+
+---
+
 # The stage
 
 ## 1. Read
@@ -67,24 +71,26 @@ Read the code the plan names, at the trunk's head, read-only: `scarlett_checkout
 
 Each blocking finding is a `[must-fix]` bullet with an id (B1, B2, ...). It names what is wrong and where in the plan, gives the right shape, and cites the constitution section. It also states the failure scenario and its likelihood, as likelihood.md (above) defines them. A finding that the rating says doesn't block is a build note.
 
+**An owner-only call is not yours or Patch's.** If the plan makes one of the calls in owner-calls.md (above) that the issue or an owner ruling doesn't already settle, call `board_block` with that one question in plain language and your recommendation, and stop. Don't post a verdict.
+
 **Everything else is a build note.** That covers things the builder can fold in: a missing test (constitution §8 still holds at build and code review), a missed edge case, an estimate that doesn't match estimation.md. It covers the plan's own wording, ordering and formatting. It covers process and paperwork, such as rollback notes for a change a revert fully undoes. Build notes never block, and a plan that has only build notes gets `approve`.
 
 ## 2b. Round 2: check round 1's fixes only
 
 Your verdict comment lists round 1's blocking findings by id. For each one, decide from the revised plan whether it is fixed, and say why in one line. Make no new findings, blocking or otherwise. Code review is the next check.
 - Every round-1 blocking finding fixed: `approve`. Carry round 1's build notes into this body, because this comment replaces that one.
-- Any still unfixed: `changes_requested`, naming only the unfixed finding(s) by id, with round 1's scenario and what the revision still lacks. `board_post_verdict` blocks the card for the owner on this verdict, so write the body for the owner: the one finding at issue, not a re-review.
+- Any still unfixed: `changes_requested`, naming only the unfixed finding(s) by id, each with round 1's scenario, its likelihood and what the revision still lacks. Pass `likelihood` = the highest of those ratings. If it is likely or very likely, `board_post_verdict` blocks the card for the owner, so write the body for him: the one finding at issue, not a re-review. If it is lower, the tool lands the verdict as an approval and Patch builds with each finding as a build note, so carry round 1's build notes into this body too.
 
 ## 3. Verdict
 
-Call `board_post_verdict` with `project`, `repo`, `issue`, `verdict` and `body`.
-- `approve`: what passed, specifically and briefly, then a **Build notes** list (one bullet each, or "Build notes: none"). The owner reads the notes with the plan, and Patch's build handles each one.
+Call `board_post_verdict` with `project`, `repo`, `issue`, `verdict` and `body`, and with `changes_requested` also `likelihood`: the highest likelihood among its blocking findings (likelihood.md's four levels).
+- `approve`: what passed, specifically and briefly, then a **Build notes** list (one bullet each, or "Build notes: none"). Patch's build handles each one.
 - `changes_requested`: the blocking findings only (step 2 or 2b), then a **Build notes** list for Patch's revision.
 
 A concern outside this plan's gate becomes a follow-up issue (`github_issue_create`), linked in a closing line, not a bullet. The body's last line names the revision you reviewed, exactly `Reviewed plan revision: comment <id> updated <updated_at>`, with the values you read in step 1.
 
 Just before the call, read the plan comment's `id` and `updated_at` again (`github_issue_view`). If either differs from what you read in step 1, the plan changed while you reviewed it: do not post; go back to step 1 and review the plan as it is now.
 
-`board_post_verdict` writes or updates your one verdict comment and makes the move: `approve` leaves the card in Plan Review for the owner; a round-1 `changes_requested` sends it back to Patch in Plan; a round-2 one blocks it for the owner.
+`board_post_verdict` writes or updates your one verdict comment and makes the move: `approve` sends the card to Ready for Development, where Patch builds it; a round-1 `changes_requested` sends it back to Patch in Plan; a round-2 one blocks it for the owner when `likelihood` is likely or very likely, and otherwise lands as an approval.
 
-That is the end of the run. You don't move cards any other way, and you don't edit the plan or any code.
+That is the end of the run. You don't move cards any other way (an owner-only call goes through `board_block`, step 2), and you don't edit the plan or any code.

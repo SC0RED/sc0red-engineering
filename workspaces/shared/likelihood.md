@@ -33,3 +33,10 @@ coincide is "unlikely" at most unless you show they routinely coincide.
 
 Only a "very likely" or "likely" finding blocks. An "unlikely" or "very unlikely"
 one is reported and doesn't block.
+
+## At the round cap
+
+A plan review runs at most two rounds. If findings are still unfixed after round
+2, the card stops for the owner only when at least one of them is "very likely" or
+"likely". Otherwise the plan goes ahead as approved, and the unfixed findings
+travel with it as build notes.

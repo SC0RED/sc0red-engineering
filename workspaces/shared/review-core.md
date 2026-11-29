@@ -75,14 +75,16 @@ anti-pattern, a failing/absent test, or a concrete edge case with a `file:line`.
 the verdict trustworthy enough to gate on — an unanchored aesthetic judgment is
 noise.
 
-## One round, then a human
+## One round, then decide
 
 The critic runs **exactly one round** per change. On `changes_requested`, it
-routes the verdict back to the author once (the adapter decides the channel). If
-the change still needs work after the author addresses it, that second round is
-the signal a **human** should weigh in — not another critic loop. Don't loop
-twice; don't burn human attention on what a deterministic gate already caught;
-don't spend the org's tokens on AI ping-pong.
+routes the verdict back to the author once (the adapter decides the channel).
+The second round checks only the fixes. A finding still unfixed after it goes to
+a **human** only when it is rated likely or very likely
+([likelihood.md](likelihood.md)); anything lower goes ahead as a build note
+([owner-calls.md](owner-calls.md)). Don't loop again; don't burn human attention
+on what a gate or a build note covers; don't spend the org's tokens on AI
+ping-pong.
 
 ## Gating: observe → enforce
 
@@ -104,4 +106,4 @@ Roll it out the same way `grant_role` went live:
 
 The critic is a backstop, not the first line. An author who has internalized the
 constitution rarely trips it — that is the goal. When the critic and the author
-disagree and it can't be resolved in one round, the human decides.
+disagree past the round cap on a likely finding, the human decides.

@@ -42,9 +42,10 @@ runner:
 routing:
   internal:
     rules:
-      # Plan Review. One verdict on Patch's plan. approve leaves the card in
-      # Plan Review for the owner; changes_requested sends it back to Plan,
-      # and a second one blocks it (board.post_verdict decides which).
+      # Plan Review. One verdict on Patch's plan. approve moves the card to
+      # Ready for Development for Patch; changes_requested sends it back to
+      # Plan; a second one blocks it for the owner only on a likely finding,
+      # otherwise it lands as an approval (board.post_verdict decides which).
       - name: plan-review
         condition:
           equals: { field: taskType, value: plan-review }

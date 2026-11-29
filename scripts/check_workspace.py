@@ -48,7 +48,7 @@ Neither knows what this team's design promises, so this checks that:
   the sweep and the card tools read), every board there is swept, and a board
   with a Hotfix stage names a production_branch for each repo;
 - every column a board sweep dispatches maps to a stage that has a rule, and
-  Ready for Development is never a stage column (the owner moves cards there;
+  Ready for Development is never a stage column (an approved plan lands there;
   the sweep only claims them out of it);
 - every template exists and opens with an `## Intent` block, and every
   {{system-doc:...}} directive resolves; a shared/ one only in the vendored
@@ -105,7 +105,7 @@ QUEUE_WAIT_SECS = 1800
 # Every stage rule runs at most one job per card (board.open_for_review's
 # registration relies on one writer per card).
 SINGLE_FLIGHT_KEY = "{{ repo }}#{{ issue }}"
-OWNER_COLUMNS = {"Ready for Development"}
+CLAIM_COLUMNS = {"Ready for Development"}
 # Code Review: Patch authors, Scarlett reviews; her status counts only from her App.
 REVIEWED_COLUMN = "Code Review"
 AUTHOR = {"agent": "patch", "task_type": "code-review"}
@@ -494,8 +494,8 @@ def check_boards(root, stages_by_agent, findings):
             findings.append(f"boards/{name}: no {REVIEWED_COLUMN} stage, so no PR on it gets "
                             f"Scarlett's review")
         for column, entries in (board.get("stages") or {}).items():
-            if column in OWNER_COLUMNS:
-                findings.append(f"boards/{name}: {column} is the owner's move, never a stage column")
+            if column in CLAIM_COLUMNS:
+                findings.append(f"boards/{name}: {column} is a claim column, never a stage column")
             if not isinstance(entries, dict):
                 findings.append(f"boards/{name}/{column}: a stage is one mapping (a second agent is its reviewer:), "
                                 f"got {type(entries).__name__}")
@@ -698,8 +698,8 @@ def self_test(repo_root):
 
         board_cases = [
             # (label, change to boards.json (all boards), change to Patch's agency.yaml, expected finding)
-            ("owner-column", lambda b: b[name]["stages"].__setitem__(
-                "Ready for Development", {"agent": "patch", "task_type": "build"}), None, "owner's move"),
+            ("claim-column", lambda b: b[name]["stages"].__setitem__(
+                "Ready for Development", {"agent": "patch", "task_type": "build"}), None, "claim column"),
             ("slots", lambda b: b[name]["slots"].__setitem__("scarlett", 3), None, "slots.scarlett"),
             ("stall", lambda b: b[name]["stages"]["In Development"].__setitem__("stall_minutes", 60),
              None, "stall_minutes"),
