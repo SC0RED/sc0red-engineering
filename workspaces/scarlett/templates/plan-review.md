@@ -57,6 +57,8 @@ Call `board_read` with `project`, `repo` and `issue` for the card's fields. If t
 
 **Which round.** If your verdict comment carries `<!-- board:rounds=1 -->` or higher, this is round 2: skip step 2 and go to step 2b. Otherwise it is round 1.
 
+**In either round, an owner-only call is not yours or Patch's.** If the plan makes one of the calls in owner-calls.md (above) that the issue or an owner ruling doesn't already settle, call `board_block` with that one question in plain language and your recommendation, and stop. Don't post a verdict.
+
 ## 2. Round 1: check the plan against the code
 
 **Depth follows the card's own estimate** (the plan's Estimation line and the card's Risk field). For a card with Risk No and SP 2 or less, check only for blocking findings, and approve unless you find one. Larger or riskier cards get the review core's axes in full. If the estimate understates the scope (Risk No on a change that moves money, for example), review at the depth the real scope needs, and put the corrected estimate in the build notes.
@@ -70,8 +72,6 @@ Read the code the plan names, at the trunk's head, read-only: `scarlett_checkout
 - acceptance criteria the planned work can't meet.
 
 Each blocking finding is a `[must-fix]` bullet with an id (B1, B2, ...). It names what is wrong and where in the plan, gives the right shape, and cites the constitution section. It also states the failure scenario and its likelihood, as likelihood.md (above) defines them. A finding that the rating says doesn't block is a build note.
-
-**An owner-only call is not yours or Patch's.** If the plan makes one of the calls in owner-calls.md (above) that the issue or an owner ruling doesn't already settle, call `board_block` with that one question in plain language and your recommendation, and stop. Don't post a verdict.
 
 **Everything else is a build note.** That covers things the builder can fold in: a missing test (constitution §8 still holds at build and code review), a missed edge case, an estimate that doesn't match estimation.md. It covers the plan's own wording, ordering and formatting. It covers process and paperwork, such as rollback notes for a change a revert fully undoes. Build notes never block, and a plan that has only build notes gets `approve`.
 
@@ -93,4 +93,4 @@ Just before the call, read the plan comment's `id` and `updated_at` again (`gith
 
 `board_post_verdict` writes or updates your one verdict comment and makes the move: `approve` sends the card to Ready for Development, where Patch builds it; a round-1 `changes_requested` sends it back to Patch in Plan; a round-2 one blocks it for the owner when `likelihood` is likely or very likely, and otherwise lands as an approval.
 
-That is the end of the run. You don't move cards any other way (an owner-only call goes through `board_block`, step 2), and you don't edit the plan or any code.
+That is the end of the run. You don't move cards any other way (an owner-only call goes through `board_block`, step 1), and you don't edit the plan or any code.
