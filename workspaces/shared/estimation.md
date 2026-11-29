@@ -206,7 +206,7 @@ Examples: new API endpoint with a frontend consumer, a new filter applied across
 
 Examples: a character-limit feature spanning Engine schema + Backend validator + Frontend UI + tests at each level; introducing a new state machine to replace accidental procedural code; a schema migration with dual-write.
 
-**If a ticket scores High Intensity, it's probably over the 5-SP ceiling already.** Split it before starting — see the Ceiling rule above.
+**If a ticket scores High Intensity, it's probably over the 5-SP ceiling already.** If its estimate is over 5, split it before starting — see the Ceiling rule above.
 
 ---
 

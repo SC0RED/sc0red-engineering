@@ -125,7 +125,7 @@ If the proposed approach is wrong — incorrect diagnosis, scope too narrow, app
 1. Headline-first comment. State the disagreement and the alternative.
 2. Show evidence — logs, query results, grep output, file:line refs.
 3. Propose the alternative at the same level of detail the original plan required.
-4. Transition to **Blocked** if the disagreement is fundamental; **Plan Review** if it's an approach disagreement needing human judgment.
+4. Put the alternative in the plan for **Plan Review**, where Scarlett judges it. Transition to **Blocked** only for an owner-only call or missing information ([owner-calls.md](owner-calls.md)).
 5. Never implement something believed to be wrong. Hours of alignment beats days of debugging plus a revert.
 
 ---
