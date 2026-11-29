@@ -101,8 +101,8 @@ Roll it out the same way `grant_role` went live:
   false-positive ratio.
 - **Enforce (after calibration).** Promote to blocking only the high-confidence
   subset — and block only on agreement (a single low-confidence flag downgrades
-  to advisory and routes to a human). Split or uncertain verdicts never
-  hard-block; they escalate.
+  to a build note). Split or uncertain verdicts never hard-block; they ship as
+  build notes.
 
 The critic is a backstop, not the first line. An author who has internalized the
 constitution rarely trips it — that is the goal. When the critic and the author

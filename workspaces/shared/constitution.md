@@ -169,6 +169,7 @@ Each finding is `[must-fix]` or `[nice-to-have]`, names the section it implicate
 right shape, not just the objection. The deterministic gates enforce the
 mechanically-checkable parts (§6 diff size, §8 coverage/mutation, §2/§4 the
 architecture fitness function where a seam is encoded). The critic judges the
-rest (§1, §3, §5, §9, §10) and blocks only on high-confidence `[must-fix]`s;
-ambiguous calls go to a human. Neither gate nor critic is a substitute for an
+rest (§1, §3, §5, §9, §10) and blocks only on `[must-fix]`s rated likely or
+very likely ([likelihood.md](likelihood.md)). A plan goes to a human only in the
+cases in [owner-calls.md](owner-calls.md); a PR, as [shipping.md](shipping.md) says. Neither gate nor critic is a substitute for an
 agent that has internalized these — they are the backstop, not the first line.
