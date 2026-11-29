@@ -17,7 +17,9 @@ The board is the state. Every two minutes, Patch's `board-check` schedule rule r
 | Ready for Development → In Development | Patch | `build` | `board.open_for_review` (→ Code Review) |
 | Code Review | Scarlett | `code-review` | read-only review (diff, Astra, GitHub CI; she never runs the PR's code), then `scarlett/review/<base>` posted by `scarlett.post_review` (the gate's `scarlett-review`; only Scarlett's code-review stage holds it), or `board.block` with the findings |
 | Code Review | Patch | `code-review` | merge through the gate once Scarlett's status is on the head, deploy watched, then `board.merged` |
-| Hotfix | Patch | `hotfix` | two PRs (production fix and trunk back-merge), then `board.open_for_review`; the card moves on only when both have merged |
+| Hotfix | Patch | `hotfix` | two PRs (production fix and trunk back-merge), then `board.open_for_review`; the card moves on only when both have merged. A single-trunk repo (production branch = default branch) has one PR and no back-merge |
+
+Rollout order for the single-trunk hotfix: the agency-tools release whose `board.open_for_review` registers a single-trunk hotfix as one PR (and marks it hotfix for Scarlett) must be deployed through the Agency runtime and synced into `current` (`make sync-tools`), and the daemons restarted onto it, before this workspace is installed. An older release refuses a hotfix without a back-merge.
 
 Rollout order for Triage: the agency-tools release with `board.rate_value` and the Triage column must be synced into `current` (`make sync-tools`) before this workspace is installed. An older release refuses the `Triage` stage in `boards.json` and the whole sweep stops, planning and builds included. Bare `make`'s `tool-refs` check, run against the synced release, fails until then.
 
