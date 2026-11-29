@@ -43,7 +43,7 @@ Call `board_read` with `project`, `repo` and `issue`. If the card is no longer i
 
 ## 2. Make it ready
 
-Work in the card's worktree under `/Volumes/SSD/Code/Github/sc0red/patch-runs/`.
+Work in the card's worktree under `/Volumes/SSD/Code/Github/sc0red/patch-runs/`, a worktree of the repo's main clone `/Volumes/SSD/Code/Github/sc0red/<repo-name>`. If the branch is checked out only in a separate clone, add a worktree of the main clone on it (`git -C <main clone> fetch origin <branch>`, then `git -C <main clone> worktree add <dir> <branch>`) and work there: the gate's make and Astra records count only where `pr` and the lead read them, the main clone's git directory.
 
 - **CI failed:** read the Actions log (`gh run view --log-failed`), fix the cause in this PR, run a new `make` through `make-verified /Volumes/SSD/tmp/intake-lock.sh` (SC0RED/agency-tools' `make` needs `AGENCY_CONTRACTS_DIR=<dir>/contracts`, where `<dir>` is a sparse clone of SC0RED/Agency's `development` with only `contracts/` checked out, which your token can read), then a new `astra-verify --base <base> --previous <verdict>`, and push.
 - **Review thread open:** address it in the code, or answer it with the reason, and resolve it.
