@@ -11,7 +11,9 @@
 #
 # Every stage rule sets runTimeoutSecs. A run that times out or fails is
 # reported as failed; the sweep re-dispatches it once and then blocks the card
-# with the reason and the log tail.
+# with the reason and the log tail. That block retries on its own: once the
+# installed agency-tools release differs from the one the failed runs used,
+# the sweep moves the card back to its column and starts it fresh.
 #
 # Every stage rule also runs at most one job per card: singleFlightKey
 # '{{ repo }}#{{ issue }}', a lock TTL of runTimeoutSecs plus the sweep's

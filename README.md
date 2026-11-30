@@ -21,6 +21,8 @@ The board is the state. Every two minutes, Patch's `board-check` schedule rule r
 
 Rollout order for the single-trunk hotfix: the agency-tools release whose `board.open_for_review` registers a single-trunk hotfix as one PR (and marks it hotfix for Scarlett) must be deployed through the Agency runtime and synced into `current` (`make sync-tools`), and the daemons restarted onto it, before this workspace is installed. An older release refuses a hotfix without a back-merge.
 
+Rollout order for the run-failure retry: the agency-tools release whose `board.sweep` writes the `waiting for a new release` record and retries it must be synced into `current` (`make sync-tools`) and Patch's daemon restarted onto it. Until then a run-failure block waits in Blocked for a person, and a card blocked before that release keeps its old `waiting for you` record and is never retried on its own.
+
 Rollout order for Triage: the agency-tools release with `board.rate_value` and the Triage column must be synced into `current` (`make sync-tools`) before this workspace is installed. An older release refuses the `Triage` stage in `boards.json` and the whole sweep stops, planning and builds included. Bare `make`'s `tool-refs` check, run against the synced release, fails until then.
 
 Each board rates with its own guide. A board's `Triage` stage in `boards.json` names its own task type, whose rule and template cite that board's guide: Winston's is `triage-winston`, citing engineering-standards `shared/business-value-winston.md`. A board with no `Triage` stage leaves its New cards in New, unrated; NeuroBloom has none until its own guide is in.
@@ -29,7 +31,7 @@ Triage is the cheap stage: Sonnet at low effort, 15 turns, a 10-minute timeout a
 
 The owner's gate is the plan: he moves a card from Plan Review to Ready for Development himself, and no agent tool can make that move. PRs have no per-PR human approval; they merge when the gate's and GitHub's rules are met, and Scarlett's status stands for green CI (which runs bare `make`) and her Astra "merge" on that head. Only Scarlett posts it; the gate's merge checks that GitHub shows it.
 
-Each stage's tool allowlist holds only that stage's board moves. Patch's own run token has no Projects permission, so the board tools are the only way a card moves. Every stage rule sets `runTimeoutSecs`, and a failed or timed-out run is re-dispatched once by the sweep, then blocked with the reason.
+Each stage's tool allowlist holds only that stage's board moves. Patch's own run token has no Projects permission, so the board tools are the only way a card moves. Every stage rule sets `runTimeoutSecs`, and a failed or timed-out run is re-dispatched once by the sweep, then blocked with the reason. That block does not wait for the owner: its Agent record names the column and the agency-tools release the failed runs used, and once a different release is installed (synced into `current` and the daemons restarted onto it) the sweep moves the card back to that column and starts it fresh. On the same release it stays in Blocked, so it never loops. Only a block an agent asks through `board.block`, and the sweep's blocks that need a person to check something (a dispatch whose task id never landed, a refused dispatch, a PR the board cannot follow), wait for the owner.
 
 The full design is in `ENGINEERING_TEAM_DESIGN.md` (the lead's copy, beside this checkout).
 
