@@ -57,7 +57,7 @@ Call `board_read` with `project`, `repo` and `issue` for the card's fields. If t
 
 **Which round.** If your verdict comment carries `<!-- board:rounds=1 -->` or higher, this is round 2: skip step 2 and go to step 2b. Otherwise it is round 1.
 
-**In either round, an owner-only call is not yours or Patch's.** If the plan makes one of the calls in owner-calls.md (above) that the issue or an owner ruling doesn't already settle, call `board_block` with that one question in plain language and your recommendation, and stop. Don't post a verdict.
+**In either round, an owner-only call is not yours or Patch's.** If the work needs one of the calls in owner-calls.md (above), whether the plan makes it or leaves it to the build (new family copy "to be written", say), and the issue or an owner ruling doesn't already settle it, call `board_block` with that one question in plain language and your recommendation, and stop. Don't post a verdict.
 
 ## 2. Round 1: check the plan against the code
 
@@ -79,7 +79,7 @@ Each blocking finding is a `[must-fix]` bullet with an id (B1, B2, ...). It name
 
 Your verdict comment lists round 1's blocking findings by id. For each one, decide from the revised plan whether it is fixed, and say why in one line. Make no new findings, blocking or otherwise. Code review is the next check.
 - Every round-1 blocking finding fixed: `approve`. Carry round 1's build notes into this body, because this comment replaces that one.
-- Any still unfixed: `changes_requested`, naming only the unfixed finding(s) by id, each with the failure scenario that remains after the revision, its likelihood rated again for that remaining scenario (likelihood.md; a partial fix can lower it), and what the revision still lacks. Pass `likelihood` = the highest of those current ratings. If it is likely or very likely, `board_post_verdict` blocks the card for the owner, so write the body for him: the one finding at issue, not a re-review. If it is lower, the tool lands the verdict as an approval and Patch builds with each finding as a build note, so carry round 1's build notes into this body too.
+- Any still unfixed: `changes_requested`, naming only the unfixed finding(s) by id, each with the failure scenario that remains after the revision, its likelihood rated again for that remaining scenario (likelihood.md; a partial fix can lower it), and what the revision still lacks. Pass `likelihood` = the highest of those current ratings. If it is likely or very likely, `board_post_verdict` blocks the card for the owner, so write the body for him: every unfixed finding, each with its scenario, rating and what the revision lacks, and no re-review. If it is lower, the tool lands the verdict as an approval and Patch builds with each finding as a build note, so carry round 1's build notes into this body too.
 
 ## 3. Verdict
 
