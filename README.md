@@ -29,7 +29,7 @@ Triage is the cheap stage: Sonnet at low effort, 15 turns, a 10-minute timeout a
 
 The owner's gate is the plan: he moves a card from Plan Review to Ready for Development himself, and no agent tool can make that move. PRs have no per-PR human approval; they merge when the gate's and GitHub's rules are met, and Scarlett's status stands for green CI (which runs bare `make`) and her Astra "merge" on that head. Only Scarlett posts it; the gate's merge checks that GitHub shows it.
 
-Each stage's tool allowlist holds only that stage's board moves. Patch's own run token has no Projects permission, so the board tools are the only way a card moves. Every stage rule sets `runTimeoutSecs`, and a failed or timed-out run is re-dispatched once by the sweep, then blocked with the reason.
+Each stage's tool allowlist holds only that stage's board moves. Patch's own run token has no Projects permission, so the board tools are the only way a card moves. Every stage rule sets `runTimeoutSecs`, and a failed or timed-out run is re-dispatched once by the sweep, then blocked with the reason. That block does not wait for the owner: its Agent record names the column and the agency-tools release the failed runs used, and once a different release is installed (synced into `current` and the daemons restarted onto it) the sweep moves the card back to that column and starts it fresh. On the same release it stays in Blocked, so it never loops. Only a block an agent asks through `board.block`, and the sweep's blocks that need a person to check something (a dispatch whose task id never landed, a refused dispatch, a PR the board cannot follow), wait for the owner.
 
 The full design is in `ENGINEERING_TEAM_DESIGN.md` (the lead's copy, beside this checkout).
 
