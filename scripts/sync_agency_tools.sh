@@ -1,19 +1,29 @@
 #!/usr/bin/env bash
-# Install, on this Mac, the agency-tools the box is running: the matched set of
-# the newest successful "Deploy Agency runtime" run on SC0RED/Agency.
+# Install, on this Mac, the Agency and agency-tools the box is running: the
+# matched set of the newest successful "Deploy Agency runtime" run on
+# SC0RED/Agency.
 #
 #   Run by launchd only (com.sc0red.agency-tools-sync: every 10 minutes and at
 #   load). `make sync-tools` kickstarts that job. launchd never starts a job
 #   while its previous run is alive, so two syncs never overlap.
 #
-# That run's agency-binary artifact carries build.info (at_sha: the
-# agency-tools commit the box installed) and contracts.tar (the runtime's
-# contracts agency-tools reads). A run that failed is never picked, so a deploy
-# the box restored is never installed here.
+# That run's agency-binary artifact carries build.info (sha: the Agency commit
+# the box runs; at_sha: the agency-tools commit it installed) and contracts.tar
+# (the runtime's contracts agency-tools reads). Its binary is the box's Linux
+# build, so Agency is built here, for this Mac, from that same commit. A run
+# that failed is never picked, so a deploy the box restored is never
+# installed here.
 #
 # Layout under $AGENCY_RUNTIME_DIR (default /Volumes/SSD/agency-runtime):
 #   agency-tools.git/          bare clone of SC0RED/agency-tools
-#   releases/<at_sha>-<agency_sha12>/agency-tools/   detached worktree + .venv
+#   agency.git/                bare clone of SC0RED/Agency
+#   agency-src/                its one worktree, checked out at each build's sha
+#   agency-target/             cargo's build cache (CARGO_TARGET_DIR), deleted
+#                              once it outgrows AGENCY_TARGET_CAP_MB
+#   releases/<agency_sha12>-<at_sha12>/agency-tools/   detached worktree + .venv
+#   releases/<...>/agency/     agency (release build), the Agency scripts that
+#                              go with it, build.info, and migrations (the
+#                              version of every migration the binary applies)
 #   releases/<...>/contracts/  the run's contracts
 #   releases/<...>/.complete   written last; a release with it is never changed
 #   current -> releases/<...>  swapped atomically once the release is verified
@@ -29,15 +39,17 @@
 # A daemon never reads `current` after it starts: scripts/run_on_release.sh
 # resolves it once, at spawn, to the real release path. So every sync ends by
 # running scripts/restart_stale_daemons.sh, which restarts each daemon on an
-# older release once it has no run in flight.
+# older release once it has no run in flight, and first migrates the team
+# database when `current`'s agency brings migrations it lacks.
 #
 # Nothing here is copied by hand: the tools are a git worktree at the exact
 # sha, the Python env is `uv sync --frozen` from its uv.lock (non-editable, so
-# the env holds no path into the build directory), and the contracts are the
-# run's own, checked against its SHA256SUMS. If any step before the swap fails,
-# or the release does not import, `current` is left as it was and the script
-# exits 1. A failure after the swap (recording the run id, pruning) exits 1
-# with the new release already current and whole.
+# the env holds no path into the build directory), Agency is `cargo build
+# --release --locked` at the run's sha (as the deploy builds it), and the
+# contracts are the run's own, checked against its SHA256SUMS. If any step
+# before the swap fails, or the release does not import, `current` is left as
+# it was and the script exits 1. A failure after the swap (recording the run
+# id, pruning) exits 1 with the new release already current and whole.
 set -euo pipefail
 umask 022
 
@@ -45,11 +57,18 @@ RUNTIME=${AGENCY_RUNTIME_DIR:-/Volumes/SSD/agency-runtime}
 AGENCY_REPO=${AGENCY_REPO:-SC0RED/Agency}
 DEPLOY_WORKFLOW=${DEPLOY_WORKFLOW:-deploy-runtime.yml}
 TOOLS_REMOTE=${AGENCY_TOOLS_REMOTE:-https://github.com/SC0RED/agency-tools.git}
+AGENCY_REMOTE=${AGENCY_REMOTE:-https://github.com/$AGENCY_REPO.git}
 VERIFY_MODULES=${SYNC_VERIFY_MODULES:-agency_tools.board.sweep agency_tools.scarlett.post_review}
+# What a daemon needs of Agency beside its binary: the MCP server its runs
+# start, and the database provisioning team_db.sh runs.
+AGENCY_SCRIPTS="agency_mcp_server.py provision_database.sh lifecycle_provision.sql"
+# A build cache past this is deleted after the build; the next starts clean.
+TARGET_CAP_MB=${AGENCY_TARGET_CAP_MB:-10240}
 KEEP_DAYS=7
 RESTART_DAEMONS=${RESTART_DAEMONS:-$(dirname "$0")/restart_stale_daemons.sh}
 GH=${GH:-gh}
 UV=${UV:-uv}
+CARGO=${CARGO:-cargo}
 export UV_CACHE_DIR=${UV_CACHE_DIR:-/Volumes/SSD/.uv-cache}
 
 log() { printf '%s sync-agency-tools: %s\n' "$(date -u +%FT%TZ)" "$*"; }
@@ -57,6 +76,9 @@ die() { log "$*; current left as it was"; exit 1; }
 
 releases="$RUNTIME/releases"
 bare="$RUNTIME/agency-tools.git"
+agency_bare="$RUNTIME/agency.git"
+agency_src="$RUNTIME/agency-src"
+agency_target="$RUNTIME/agency-target"
 mkdir -p "$releases" "$RUNTIME/state"
 
 # A build left by a run that died. Only one sync runs at a time, so any
@@ -128,12 +150,47 @@ agency_sha=$(info sha)
 [[ "$at_sha" =~ ^[0-9a-f]{40}$ ]] || die "run $run_id's build.info has no agency-tools sha (at_sha=$at_sha)"
 [[ "$agency_sha" =~ ^[0-9a-f]{40}$ ]] || die "run $run_id's build.info has no Agency sha (sha=$agency_sha)"
 
-name="$at_sha-${agency_sha:0:12}"
+name="${agency_sha:0:12}-${at_sha:0:12}"
 release="$releases/$name"
 current_rel=$(readlink "$RUNTIME/current" 2>/dev/null || true)
 previous_rel=$(cat "$RUNTIME/state/previous" 2>/dev/null || true)
 
 git_() { git -c core.hooksPath=/dev/null -c credential.helper= -c "credential.helper=!$GH auth git-credential" "$@"; }
+
+# Agency at the run's sha, built for this Mac, into $1: the binary, its
+# scripts, build.info and the migration versions it applies. The source
+# worktree and cargo's cache are kept between builds, so a build recompiles
+# only what changed; the cache is deleted once it outgrows TARGET_CAP_MB.
+build_agency() {
+  local dest=$1 script size_mb
+  [ -d "$agency_bare" ] || git_ clone --quiet --bare "$AGENCY_REMOTE" "$agency_bare" || die "cannot clone $AGENCY_REMOTE"
+  git_ -C "$agency_bare" fetch --quiet origin "$agency_sha" || die "cannot fetch Agency $agency_sha"
+  if [ ! -e "$agency_src/.git" ]; then
+    rm -rf "$agency_src"
+    git -C "$agency_bare" worktree prune
+    git -C "$agency_bare" worktree add --quiet --detach "$agency_src" "$agency_sha" || die "cannot check out Agency $agency_sha"
+  fi
+  git -C "$agency_src" checkout --quiet --force --detach "$agency_sha" && git -C "$agency_src" clean -qffdx \
+    || die "cannot check out Agency $agency_sha"
+  (cd "$agency_src" && CARGO_TARGET_DIR="$agency_target" "$CARGO" build --quiet --release --locked --bin agency) \
+    || die "cargo build failed for Agency $agency_sha"
+  mkdir -p "$dest/scripts"
+  install -m 0755 "$agency_target/release/agency" "$dest/agency" || die "cargo build left no agency for $agency_sha"
+  for script in $AGENCY_SCRIPTS; do
+    install -m 0644 "$agency_src/scripts/$script" "$dest/scripts/" || die "Agency $agency_sha has no scripts/$script"
+  done
+  chmod 0755 "$dest/scripts/provision_database.sh"
+  # sqlx's version is a migration file's leading number.
+  find "$agency_src/migrations" -maxdepth 1 -name '*.sql' ! -name '*.down.sql' -exec basename {} \; \
+    | sed -n 's/^0*\([0-9][0-9]*\)_.*/\1/p' | sort -n > "$dest/migrations"
+  printf 'sha=%s\n' "$agency_sha" > "$dest/build.info"
+  size_mb=$(( $(du -sk "$agency_target" | cut -f1) / 1024 ))
+  if [ "$size_mb" -gt "$TARGET_CAP_MB" ]; then
+    rm -rf "$agency_target"
+    log "deleted the Agency build cache ($size_mb MB, over $TARGET_CAP_MB MB); the next build starts clean"
+  fi
+  log "built Agency $agency_sha for this Mac"
+}
 
 if complete "$release"; then
   log "reusing release $name"
@@ -159,6 +216,7 @@ else
     || die "uv sync --frozen failed for agency-tools $at_sha"
   [ -x "$build/agency-tools/.venv/bin/python" ] || die "uv sync left no .venv/bin/python for $at_sha"
   verify "$build" || die "release $name cannot import one of: $VERIFY_MODULES"
+  build_agency "$build/agency"
   chmod -R a+rX "$build"
   printf 'run=%s\nat_sha=%s\nsha=%s\n' "$run_id" "$at_sha" "$agency_sha" > "$build/.complete"
   mv "$build" "$release" || die "cannot move release $name into place"
@@ -170,6 +228,8 @@ fi
 head=$(git -C "$release/agency-tools" rev-parse HEAD 2>/dev/null || true)
 [ "$head" = "$at_sha" ] || die "release $name is at '$head', not $at_sha"
 verify "$release" || die "release $name cannot import one of: $VERIFY_MODULES"
+[ "$(cat "$release/agency/build.info" 2>/dev/null)" = "sha=$agency_sha" ] && [ -x "$release/agency/agency" ] \
+  && [ -f "$release/agency/migrations" ] || die "release $name has no agency built from $agency_sha"
 
 # A release's retention runs from the last time it was in use (current or
 # previous), not from its build: a daemon started on an old build keeps it for

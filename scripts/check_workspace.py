@@ -158,13 +158,14 @@ NON_BOARD_TOOLS = {
 # a PR's code: her workspace never names the make recorder.
 NEVER_RUNS_PR_CODE = {"scarlett": "make-verified"}
 SHARED_PREFIX = "shared/"
-# Both daemons run the agency-tools and contracts the box runs, as
+# Both daemons run the Agency, agency-tools and contracts the box runs, as
 # scripts/sync_agency_tools.sh installs them on this Mac (never a dev checkout).
 RUNTIME_CURRENT = "/Volumes/SSD/agency-runtime/current"
 RUNTIME_ENV = {
     "AGENCY_TOOLS_ROOT": f"{RUNTIME_CURRENT}/agency-tools",
     "AGENCY_PYTHON_BINARY": f"{RUNTIME_CURRENT}/agency-tools/.venv/bin/python",
     "AGENCY_CONTRACTS_DIR": f"{RUNTIME_CURRENT}/contracts",
+    "AGENCY_MCP_SERVER_SCRIPT": f"{RUNTIME_CURRENT}/agency/scripts/agency_mcp_server.py",
 }
 SYSTEM_DOC = re.compile(r"\{\{\s*system-doc:\s*([^}\s]+)\s*\}\}")
 
