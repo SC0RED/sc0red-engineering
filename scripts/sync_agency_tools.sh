@@ -27,7 +27,9 @@
 # use (current or previous) are over 7 days ago.
 #
 # A daemon never reads `current` after it starts: scripts/run_on_release.sh
-# resolves it once, at spawn, to the real release path.
+# resolves it once, at spawn, to the real release path. So every sync ends by
+# running scripts/restart_stale_daemons.sh, which restarts each daemon on an
+# older release once it has no run in flight.
 #
 # Nothing here is copied by hand: the tools are a git worktree at the exact
 # sha, the Python env is `uv sync --frozen` from its uv.lock (non-editable, so
@@ -45,6 +47,7 @@ DEPLOY_WORKFLOW=${DEPLOY_WORKFLOW:-deploy-runtime.yml}
 TOOLS_REMOTE=${AGENCY_TOOLS_REMOTE:-https://github.com/SC0RED/agency-tools.git}
 VERIFY_MODULES=${SYNC_VERIFY_MODULES:-agency_tools.board.sweep agency_tools.scarlett.post_review}
 KEEP_DAYS=7
+RESTART_DAEMONS=${RESTART_DAEMONS:-$(dirname "$0")/restart_stale_daemons.sh}
 GH=${GH:-gh}
 UV=${UV:-uv}
 export UV_CACHE_DIR=${UV_CACHE_DIR:-/Volumes/SSD/.uv-cache}
@@ -66,7 +69,18 @@ done
 [ -d "$bare" ] && git -C "$bare" worktree prune
 
 work=$(mktemp -d "$releases/.build.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+
+# However this sync ends (installed, already installed, or refused with
+# `current` unchanged), move each daemon still on an older release onto
+# `current` once it has no run in flight. A busy daemon is retried by the next
+# sync, so it never stays behind. A failed restart makes the sync exit 1.
+finish() {
+  local status=$?
+  rm -rf "$work"
+  "$RESTART_DAEMONS" || status=1
+  exit "$status"
+}
+trap finish EXIT
 
 complete() { [ -f "$1/.complete" ]; }
 

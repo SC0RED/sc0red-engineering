@@ -10,7 +10,9 @@
 # those three to the path inside that release, and execs the command, so the
 # pid is the daemon's. Every tool process the daemon spawns inherits the real
 # paths: a sync that swaps `current` later changes nothing under it. A restart
-# picks up the new release.
+# picks up the new release: each sync restarts a daemon left on an older one
+# once it has no run in flight (scripts/restart_stale_daemons.sh), by the
+# release this records in state/daemons/<agent>.
 #
 # Releases are immutable and kept while current or previous, and for 7 days
 # after they were last either (scripts/sync_agency_tools.sh), so restart a
@@ -37,5 +39,15 @@ done
 [ -d "$AGENCY_TOOLS_ROOT" ] || fail "release $link has no $AGENCY_TOOLS_ROOT"
 [ -x "$AGENCY_PYTHON_BINARY" ] || fail "release $link has no $AGENCY_PYTHON_BINARY"
 [ -d "$AGENCY_CONTRACTS_DIR" ] || fail "release $link has no $AGENCY_CONTRACTS_DIR"
+
+# Record the release this daemon runs, under its pid (exec keeps this shell's),
+# for scripts/restart_stale_daemons.sh. The agent is the workspace directory's
+# name, as Agency derives its agent id.
+[ -n "${AGENCY_WORKSPACE_DIR:-}" ] || fail "AGENCY_WORKSPACE_DIR is not set (agent.env)"
+agent=$(basename "$AGENCY_WORKSPACE_DIR")
+records="$RUNTIME/state/daemons"
+mkdir -p "$records" || fail "cannot create $records"
+printf 'pid=%s\nrelease=%s\n' "$$" "$link" > "$records/.$agent.$$" \
+  && mv "$records/.$agent.$$" "$records/$agent" || fail "cannot record $agent's release in $records"
 
 exec "$@"

@@ -1,5 +1,6 @@
-"""scripts/sync_agency_tools.sh and scripts/run_on_release.sh against a fake
-gh, a fake uv and a local agency-tools origin, all in temporary directories.
+"""scripts/sync_agency_tools.sh, scripts/run_on_release.sh and
+scripts/restart_stale_daemons.sh against a fake gh, uv, launchctl and
+redis-cli and a local agency-tools origin, all in temporary directories.
 
 Run: python3 scripts/test_sync_agency_tools.py   (make test-sync)
 """
@@ -19,6 +20,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "sync_agency_tools.sh")
 LAUNCHER = os.path.join(HERE, "run_on_release.sh")
+RESTARTER = os.path.join(HERE, "restart_stale_daemons.sh")
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 DAY = 24 * 3600
 
@@ -89,6 +91,13 @@ class SyncTest(unittest.TestCase):
         self.sha2 = git("rev-parse", "HEAD", cwd=self.origin)
         self.state = os.path.join(self.tmp, "gh-state.json")
         self.artifacts = {}
+        # The sync's last step, recorded: each call appends what `current` was then.
+        self.restarts = os.path.join(self.tmp, "restarts")
+        self.restarter = os.path.join(bin_dir, "restart-daemons")
+        with open(self.restarter, "w") as f:
+            f.write('#!/usr/bin/env bash\nreadlink "$AGENCY_RUNTIME_DIR/current" >> "$FAKE_RESTARTS"\n'
+                    'exit "${FAKE_RESTART_STATUS:-0}"\n')
+        os.chmod(self.restarter, 0o755)
         self.env = {
             **os.environ, **GIT_ENV,
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
@@ -98,6 +107,8 @@ class SyncTest(unittest.TestCase):
             "FAKE_GH_STATE": self.state,
             "FAKE_UV_PYTHON": sys.executable,
             "UV_CACHE_DIR": os.path.join(self.tmp, "uv-cache"),
+            "RESTART_DAEMONS": self.restarter,
+            "FAKE_RESTARTS": self.restarts,
         }
 
     def commit(self, path, text):
@@ -381,6 +392,27 @@ class SyncTest(unittest.TestCase):
         self.assertIn("no successful", done.stdout)
         self.assertIsNone(self.current())
 
+    # --- every sync ends by restarting daemons left on an older release ------
+
+    def restart_calls(self):
+        return read(self.restarts).splitlines() if os.path.exists(self.restarts) else []
+
+    def test_every_sync_ends_by_restarting_stale_daemons(self):
+        self.artifact(101, self.sha1)
+        self.synced(101)
+        new = f"releases/{self.sha1}-{'a' * 12}"
+        self.assertEqual(self.restart_calls(), [new], "restart ran before the swap, or not at all")
+        self.synced(101)  # already installed: a daemon busy last time is retried
+        self.artifact(102, self.sha2, tamper=True)
+        self.assertEqual(self.sync(102).returncode, 1)  # refused: current unchanged
+        self.assertEqual(self.restart_calls(), [new, new, new])
+
+    def test_a_failed_restart_fails_the_sync_with_the_release_installed(self):
+        self.artifact(101, self.sha1)
+        done = self.sync(101, FAKE_RESTART_STATUS="1")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(self.current(), f"releases/{self.sha1}-{'a' * 12}")
+
     # --- run_on_release: a daemon resolves `current` once, at spawn -----------
 
     def daemon_env(self, **overrides):
@@ -389,6 +421,7 @@ class SyncTest(unittest.TestCase):
                 "AGENCY_TOOLS_ROOT": f"{current}/agency-tools",
                 "AGENCY_PYTHON_BINARY": f"{current}/agency-tools/.venv/bin/python",
                 "AGENCY_CONTRACTS_DIR": f"{current}/contracts",
+                "AGENCY_WORKSPACE_DIR": os.path.join(self.runtime, "workspaces", "patch"),
                 **overrides}
 
     def spawn(self, env):
@@ -410,6 +443,11 @@ class SyncTest(unittest.TestCase):
             "AGENCY_PYTHON_BINARY": f"{release}/agency-tools/.venv/bin/python",
             "AGENCY_CONTRACTS_DIR": f"{release}/contracts",
         })
+        # What restart_stale_daemons.sh reads: the daemon's pid (exec keeps the
+        # launcher's) and the release it resolved.
+        record = read(os.path.join(self.runtime, "state", "daemons", "patch")).splitlines()
+        self.assertRegex(record[0], r"^pid=\d+$")
+        self.assertEqual(record[1], f"release=releases/{self.sha1}-{'a' * 12}")
         # A later sync swaps `current`; what the daemon holds is still that release, whole.
         self.artifact(102, self.sha2, agency_sha="c" * 40)
         self.synced(102)
@@ -428,6 +466,154 @@ class SyncTest(unittest.TestCase):
         done = self.spawn(self.daemon_env())
         self.assertEqual(done.returncode, 1)
         self.assertIn("is not a release link", done.stderr)
+
+
+FAKE_LAUNCHCTL = """#!/usr/bin/env python3
+import json, os, sys
+path = os.environ["FAKE_STATE"]
+state = json.load(open(path))
+args = sys.argv[1:]
+state["launchctl"].append(" ".join(args))
+json.dump(state, open(path, "w"))
+label = args[-1].rsplit("/", 1)[1]
+if args[0] == "print":
+    pid = state["pids"].get(label)
+    if pid is None:
+        sys.exit(113)
+    print(f"{args[-1]} = {{\\n\\tstate = running\\n\\tpid = {pid}\\n}}")
+elif args[:2] == ["kickstart", "-k"]:
+    sys.exit(1 if state.get("kickstart_fails") else 0)
+else:
+    sys.exit("fake launchctl: unexpected " + " ".join(args))
+"""
+
+# Just the commands restart_stale_daemons.sh sends, on one JSON keyspace.
+FAKE_REDIS_CLI = """#!/usr/bin/env python3
+import json, os, sys
+path = os.environ["FAKE_STATE"]
+state = json.load(open(path))
+assert sys.argv[1] == "-u", sys.argv
+if state.get("redis_down"):
+    sys.exit("Could not connect to Redis at 127.0.0.1:6379: Connection refused")
+command, key, *rest = sys.argv[3:]
+keys = state["redis"]
+if command == "SET":
+    assert rest == ["1", "NX"], rest
+    print("" if key in keys else "OK")
+    keys.setdefault(key, "1")
+elif command == "LLEN":
+    print(keys.get(key, 0))
+elif command == "DEL":
+    print(1 if keys.pop(key, None) is not None else 0)
+else:
+    sys.exit("fake redis-cli: unexpected " + command)
+json.dump(state, open(path, "w"))
+"""
+
+
+class RestartStaleDaemonsTest(unittest.TestCase):
+    """restart_stale_daemons.sh: a daemon off `current` is restarted only when
+    every one of its run slots is free, under the draining flag, so no run is
+    ever cut."""
+
+    CURRENT = "releases/new"
+    GATE = "agency:concurrency:patch"
+    LABEL = "com.sc0red.agency-patch"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="restart-test.", dir=os.environ.get("TMPDIR"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.runtime = os.path.join(self.tmp, "runtime")
+        os.makedirs(os.path.join(self.runtime, "releases", "new"))
+        os.symlink(self.CURRENT, os.path.join(self.runtime, "current"))
+        workspace = os.path.join(self.runtime, "workspaces", "patch")
+        os.makedirs(workspace)
+        with open(os.path.join(workspace, "agent.env"), "w") as f:
+            f.write("PORT=8810\nREDIS_URL=redis://127.0.0.1:6379/1\nMAX_CONCURRENT_RUNS=2\n")
+        bin_dir = os.path.join(self.tmp, "bin")
+        os.makedirs(bin_dir)
+        for name, body in (("launchctl", FAKE_LAUNCHCTL), ("redis-cli", FAKE_REDIS_CLI)):
+            fake = os.path.join(bin_dir, name)
+            with open(fake, "w") as f:
+                f.write(body)
+            os.chmod(fake, 0o755)
+        self.state = os.path.join(self.tmp, "state.json")
+        self.env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                    "AGENCY_RUNTIME_DIR": self.runtime, "FAKE_STATE": self.state}
+
+    def record(self, pid, release):
+        records = os.path.join(self.runtime, "state", "daemons")
+        os.makedirs(records, exist_ok=True)
+        with open(os.path.join(records, "patch"), "w") as f:
+            f.write(f"pid={pid}\nrelease={release}\n")
+
+    def run_restart(self, pid=4242, free=2, **state):
+        redis = {self.GATE: free, **state.pop("redis", {})}
+        with open(self.state, "w") as f:
+            json.dump({"pids": {} if pid is None else {self.LABEL: pid}, "launchctl": [],
+                       "redis": redis, **state}, f)
+        done = subprocess.run(["bash", RESTARTER], env=self.env, capture_output=True, text=True)
+        with open(self.state) as f:
+            return done, json.load(f)
+
+    def kickstarted(self, after):
+        return [c for c in after["launchctl"] if c.startswith("kickstart")]
+
+    def test_an_idle_daemon_on_an_older_release_is_restarted(self):
+        self.record(4242, "releases/old")
+        done, after = self.run_restart()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.kickstarted(after), [f"kickstart -k gui/{os.getuid()}/{self.LABEL}"])
+        self.assertIn("restarted patch", done.stdout)
+        # The flag stays for the old daemon's stop; the new daemon's boot clears it.
+        self.assertIn(f"{self.GATE}:draining", after["redis"])
+
+    def test_a_daemon_on_current_is_left_alone(self):
+        self.record(4242, self.CURRENT)
+        done, after = self.run_restart()
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(after["launchctl"], [f"print gui/{os.getuid()}/{self.LABEL}"])
+        self.assertNotIn(f"{self.GATE}:draining", after["redis"])
+
+    def test_a_daemon_with_a_run_in_flight_waits_for_a_later_sync(self):
+        self.record(4242, "releases/old")
+        done, after = self.run_restart(free=1)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.kickstarted(after), [])
+        self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left the daemon refusing work")
+        self.assertIn("1 run(s) in flight", done.stdout)
+
+    def test_a_daemon_started_before_records_is_stale(self):
+        self.record(1111, self.CURRENT)  # another pid's record: not this daemon's
+        done, after = self.run_restart()
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(len(self.kickstarted(after)), 1)
+        self.assertIn("an unrecorded release", done.stdout)
+
+    def test_a_daemon_already_draining_is_left_alone(self):
+        self.record(4242, "releases/old")
+        done, after = self.run_restart(redis={f"{self.GATE}:draining": "1"})
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.kickstarted(after), [])
+        self.assertIn(f"{self.GATE}:draining", after["redis"], "removed a flag it did not set")
+
+    def test_a_daemon_not_running_is_left_to_launchd(self):
+        done, after = self.run_restart(pid=None)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.kickstarted(after), [])
+
+    def test_unreachable_redis_restarts_nothing(self):
+        self.record(4242, "releases/old")
+        done, after = self.run_restart(redis_down=True)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.kickstarted(after), [])
+        self.assertIn("cannot reach its Redis", done.stdout)
+
+    def test_a_failed_kickstart_exits_1_and_lifts_the_flag(self):
+        self.record(4242, "releases/old")
+        done, after = self.run_restart(kickstart_fails=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertNotIn(f"{self.GATE}:draining", after["redis"])
 
 
 class LaunchAgentTest(unittest.TestCase):
