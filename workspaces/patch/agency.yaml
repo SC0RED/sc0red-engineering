@@ -85,8 +85,8 @@ routing:
           # Code Review has two turns per PR head: Scarlett (the reviewer)
           # first; Patch once her scarlett/review/<base> status, posted by the
           # sc0red-scarlett App, is green on the head.
-          # Ready for Development is not a stage column: the owner moves cards
-          # there and the sweep claims them into In Development.
+          # Ready for Development is not a stage column: Scarlett's approval
+          # moves cards there and the sweep claims them into In Development.
           # Overlap: a schedule rule takes no singleFlightKey. One daemon fires
           # this rule from a loop that awaits each fire, preRun included, so
           # its own passes are serial, except that a fire missed at boot is
