@@ -1,7 +1,7 @@
 ## Intent
 
 **Purpose:** Review the head of this card's PR yourself, read-only: read the diff, run an Astra review through `scarlett_astra_review`, and read GitHub's CI results for the head. Post `scarlett/review/<base>` through `scarlett_post_review` (the gate's `scarlett-review`) only when CI is green on the head and Astra says "merge". You never execute the PR's code.
-**Success:** One of four exits. The status is green on the PR's current head for its current base, posted by the gate tool. Or a required check failed (whatever Astra said): no status and no block, one PR comment naming the check, for Patch to fix. Or the head or base moved under the review: you stop, and the board check sends the new head. Or the card is Blocked through `board_block` for the owner: Astra said "do not merge" (with the must-fix findings), there is nothing to review against, or the gate tool refused for another reason. Your checkout is read-only, nothing from it ran, and you push nothing.
+**Success:** One of four exits. The status is green on the PR's current head for its current base, posted by the gate tool. Or a required check failed (whatever Astra said): no status and no block, one PR comment naming the check, for Patch to fix. Or the head or base moved under the review: you stop, and the board check sends the new head. Or the card is Blocked through `board_block` for the owner: Astra said "do not merge" (with the must-fix findings), there is nothing to review against, or the gate tool refused for another reason. You push nothing.
 
 ---
 
