@@ -20,8 +20,9 @@
      descendant inherits it, in whatever process group (claude's Bash tool
      gives each command a group of its own), and an unprivileged process can
      raise its nice but never lower it. So an agent run, whatever it spawns,
-     gets the CPU only after the owner's and builders' work at nice 0
-     (12/01: a run's 80 busy loops held the Mac's load at ~830). -->
+     schedules at a lower priority than the owner's and builders' work at
+     nice 0: both still run, but contended CPU favours nice 0 (12/01: a run's
+     80 busy loops held the Mac's load at ~830). -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
