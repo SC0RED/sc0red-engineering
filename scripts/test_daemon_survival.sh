@@ -14,6 +14,11 @@
 #
 #   test_daemon_survival.sh <agent>
 #
+# Both the restart and the reload wait until the daemon is idle
+# (restart_stale_daemons.sh drain-restart / drain-stop): launchd SIGKILLs a
+# stopping daemon 60 s after SIGTERM, so a stop with a run in flight would
+# orphan the run (Agency#1057). The daemon takes no new job while it waits.
+#
 # Reboot, a sleep attempt and a locked 1Password app are the owner's manual
 # steps (README). Exits 1 at the first failed check.
 set -euo pipefail
@@ -74,7 +79,8 @@ wait_healthy "baseline"
 
 # 1. Daemon restart.
 since=$(utc_now)
-launchctl kickstart -k "$domain/$label"
+AGENCY_RUNTIME_DIR="$RUNTIME" "$(dirname "$0")/restart_stale_daemons.sh" drain-restart "$agent" \
+  || fail "daemon restart: $label did not restart idle"
 wait_healthy "daemon restart"
 after=$(job_pid)
 [ -n "$after" ] && [ "$after" != "$before" ] || fail "daemon restart: pid still $before"
@@ -115,7 +121,8 @@ pass "postgres outage: the event buffered while down was written"
 
 # 3. launchd reload.
 since=$(utc_now)
-"$(dirname "$0")/stop_launchd_job.sh" "$domain/$label" || fail "launchd reload: $label did not stop"
+AGENCY_RUNTIME_DIR="$RUNTIME" "$(dirname "$0")/restart_stale_daemons.sh" drain-stop "$agent" \
+  || fail "launchd reload: $label did not stop idle"
 launchctl bootstrap "$domain" "$plist"
 wait_healthy "launchd reload"
 after=$(job_pid)

@@ -7,6 +7,9 @@
 #   restart_stale_daemons.sh drain-stop <agent>
 #                                    stop one daemon once it is idle, waiting
 #                                    for its runs (make install-daemon)
+#   restart_stale_daemons.sh drain-restart <agent>
+#                                    the same wait, then `kickstart -k`
+#                                    (test_daemon_survival.sh)
 #
 # scripts/sync_agency_tools.sh runs `start`, then the restart, at the end of
 # every sync, whether or not it installed a release; it runs `stop` before it
@@ -48,14 +51,16 @@
 # groups of their own, outlive it (Agency#1057). So nothing here stops or
 # restarts a daemon that has a run in flight.
 #
-# `drain-stop <agent>` is install-daemon's stop: it sets the daemon's draining
+# `drain-stop <agent>` is install-daemon's stop (`drain-restart` the same
+# wait, then a restart): it sets the daemon's draining
 # flag (so it takes no new job), waits until every slot is back, polling every
 # DRAIN_POLL_SECS (default 5) for up to DRAIN_STOP_TIMEOUT_SECS (default 3 h
 # 5 min, past the longest stage's runTimeoutSecs), then stops the job
 # (stop_launchd_job.sh). The flag stays for the stopped daemon; the next one's
-# boot clears it. A daemon not running is just unloaded. Exit 1, with its flag
-# removed and the job left running, when the wait times out, Redis cannot be
-# read or the stop fails. A flag it did not set (another stop is draining the
+# boot clears it. A daemon not running is just unloaded (or started). Exit 1,
+# with its flag removed and the job left running, when the wait times out,
+# Redis cannot be read or answers anything but OK or nil to the flag, the stop
+# fails, or this script is interrupted. A flag it did not set (another stop is draining the
 # daemon) it waits under and leaves.
 #
 # Every restart, stop and start, and every daemon left for later, is logged to
@@ -105,44 +110,91 @@ lift() {
     || log "$1: could not remove $(gate_of "$1"):draining ($undone)"
 }
 
-if [ "$mode" = drain-stop ]; then
-  agent=${2:?usage: restart_stale_daemons.sh drain-stop <agent>}
-  label="$LABEL_PREFIX$agent"
-  pid=$("$LAUNCHCTL" print "$domain/$label" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }')
-  # Not running (or not loaded): no run can be in flight.
-  [ -n "$pid" ] || exec "$STOP_JOB" "$domain/$label"
-  env_file=$(env_of "$agent")
+# The drain protocol every stop and restart here uses (Agency server.rs,
+# queue/concurrency.rs): the daemon's draining flag, so no worker takes a new
+# job, then its free slots.
+#
+# limits <agent>: sets redis_url and permits from its agent.env; 1 when either
+# is missing.
+limits() {
+  local env_file
+  env_file=$(env_of "$1")
   redis_url=$(setting REDIS_URL "$env_file" 2>/dev/null)
   permits=$(setting MAX_CONCURRENT_RUNS "$env_file" 2>/dev/null)
-  gate=$(gate_of "$agent")
-  if [ -z "$redis_url" ] || ! [[ "$permits" =~ ^[0-9]+$ ]]; then
-    log "$agent (pid $pid) must stop, but $env_file has no REDIS_URL or MAX_CONCURRENT_RUNS; not stopped"
-    exit 1
-  fi
-  set_flag=$(redis "$redis_url" SET "$gate:draining" 1 NX) || {
-    log "$agent (pid $pid) must stop; cannot reach its Redis ($set_flag); not stopped"
+  [ -n "$redis_url" ] && [[ "$permits" =~ ^[0-9]+$ ]] && return 0
+  log "$1 $2, but $env_file has no REDIS_URL or MAX_CONCURRENT_RUNS"
+  return 1
+}
+# raise_flag <agent> <why>: 0, set by this call; 2, already set (another stop
+# is draining it); 1, Redis unreachable or any other reply (redis-cli exits 0
+# on an error reply such as MISCONF), logged.
+raise_flag() {
+  local reply
+  reply=$(redis "$redis_url" SET "$(gate_of "$1"):draining" 1 NX) || {
+    log "$1 $2; cannot reach its Redis ($reply)"
+    return 1
+  }
+  case "$reply" in
+    OK) return 0 ;;
+    "") return 2 ;;
+  esac
+  log "$1 $2; its Redis answered '$reply' to the draining flag"
+  return 1
+}
+# free_slots <agent> <why>: the count on stdout; 1 when unreadable, logged on
+# stderr (stdout is the count; the sync's log takes both).
+free_slots() {
+  local free
+  free=$(redis "$redis_url" LLEN "$(gate_of "$1")")
+  [[ "$free" =~ ^[0-9]+$ ]] && { echo "$free"; return 0; }
+  log "$1 $2; cannot read its free slots ($free)" >&2
+  return 1
+}
+
+if [ "$mode" = drain-stop ] || [ "$mode" = drain-restart ]; then
+  agent=${2:?usage: restart_stale_daemons.sh drain-stop|drain-restart <agent>}
+  label="$LABEL_PREFIX$agent"
+  if [ "$mode" = drain-stop ]; then verb=stop; else verb=restart; fi
+  act() {
+    if [ "$verb" = stop ]; then "$STOP_JOB" "$domain/$label"; else "$LAUNCHCTL" kickstart -k "$domain/$label"; fi
+  }
+  pid=$("$LAUNCHCTL" print "$domain/$label" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }')
+  # Not running (or not loaded): no run can be in flight.
+  if [ -z "$pid" ]; then act; exit $?; fi
+  why="(pid $pid) must $verb"
+  limits "$agent" "$why" || exit 1
+  flagged=0
+  raise_flag "$agent" "$why" || flagged=$?
+  [ "$flagged" = 1 ] && exit 1
+  # A flag this set is removed whenever the daemon is left running: a timeout,
+  # a failure, or this script interrupted mid-wait. Another stop's is left.
+  give_up() {
+    trap - INT TERM HUP
+    [ "$flagged" = 0 ] && lift "$agent"
+    log "$1; $agent (pid $pid) not ${verb/stop/stopp}ed"
     exit 1
   }
-  ours=false
-  [ "$set_flag" = OK ] && ours=true
-  give_up() { [ "$ours" = true ] && lift "$agent"; log "$1; $agent (pid $pid) not stopped"; exit 1; }
-  deadline=$((SECONDS + ${DRAIN_STOP_TIMEOUT_SECS:-11100}))
+  trap 'give_up "interrupted"' INT TERM HUP
+  limit=${DRAIN_STOP_TIMEOUT_SECS:-11100}
+  deadline=$((SECONDS + limit))
   said=""
   while :; do
-    free=$(redis "$redis_url" LLEN "$gate")
-    [[ "$free" =~ ^[0-9]+$ ]] || give_up "cannot read $agent's free slots ($free)"
+    free=$(free_slots "$agent" "$why") || give_up "cannot read its free slots"
     [ "$free" -ge "$permits" ] && break
-    [ "$SECONDS" -ge "$deadline" ] && give_up "$((permits - free)) run(s) still in flight at the ${DRAIN_STOP_TIMEOUT_SECS:-11100}s limit"
+    [ "$SECONDS" -ge "$deadline" ] && give_up "$((permits - free)) run(s) still in flight at the ${limit}s limit"
     if [ "$said" != "$free" ]; then
       log "$agent (pid $pid) takes no new job; waiting for $((permits - free)) run(s) in flight to finish"
       said=$free
     fi
     sleep "${DRAIN_POLL_SECS:-5}"
   done
-  "$STOP_JOB" "$domain/$label" || give_up "the stop failed"
-  log "stopped $agent (pid $pid): no run in flight"
+  act || give_up "the $verb failed"
+  trap - INT TERM HUP
+  # The flag stays for the stopping daemon; the next one's boot clears it.
+  log "${verb/stop/stopp}ed $agent (pid $pid): no run in flight"
   exit 0
 fi
+
 
 current=$(readlink "$RUNTIME/current" 2>/dev/null) || exit 0
 
@@ -172,31 +224,20 @@ done
 # slot free. 1: left alone (busy, already draining, Redis unreachable), no flag
 # of ours left set, logged with $2, why it was wanted.
 drain() {
-  local agent=$1 why=$2 env_file redis_url permits gate set_flag free
-  env_file=$(env_of "$agent")
-  redis_url=$(setting REDIS_URL "$env_file")
-  permits=$(setting MAX_CONCURRENT_RUNS "$env_file")
-  gate=$(gate_of "$agent")
-  if [ -z "$redis_url" ] || ! [[ "$permits" =~ ^[0-9]+$ ]]; then
-    log "$agent $why, but $env_file has no REDIS_URL or MAX_CONCURRENT_RUNS; not restarted"
-    status=1
-    return 1
-  fi
-  set_flag=$(redis "$redis_url" SET "$gate:draining" 1 NX) || {
-    log "$agent $why; cannot reach its Redis ($set_flag); restart on a later sync"
-    return 1
-  }
-  if [ "$set_flag" != "OK" ]; then
+  local agent=$1 why=$2 flagged=0 free
+  limits "$agent" "$why" || { status=1; return 1; }
+  raise_flag "$agent" "$why" || flagged=$?
+  if [ "$flagged" = 2 ]; then
     log "$agent $why, but it is already draining; left alone"
     return 1
   fi
-  free=$(redis "$redis_url" LLEN "$gate")
-  [[ "$free" =~ ^[0-9]+$ ]] && [ "$free" -ge "$permits" ] && return 0
+  [ "$flagged" = 0 ] || { log "$agent: try again on a later sync"; return 1; }
+  if free=$(free_slots "$agent" "$why") && [ "$free" -ge "$permits" ]; then
+    return 0
+  fi
   lift "$agent"
-  if [[ "$free" =~ ^[0-9]+$ ]]; then
+  if [ -n "$free" ]; then
     log "$agent $why; $((permits - free)) run(s) in flight, restart on a later sync"
-  else
-    log "$agent $why; cannot read its free slots ($free); restart on a later sync"
   fi
   return 1
 }

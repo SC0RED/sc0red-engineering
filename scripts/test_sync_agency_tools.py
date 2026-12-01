@@ -728,6 +728,9 @@ command, key, *rest = sys.argv[3:]
 keys = state["redis"]
 if command == "SET":
     assert rest == ["1", "NX"], rest
+    if state.get("set_reply"):
+        print(state["set_reply"])  # an error reply: redis-cli still exits 0
+        sys.exit(0)
     print("" if key in keys else "OK")
     keys.setdefault(key, "1")
 elif command == "LLEN":
@@ -974,6 +977,50 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         done, after = self.drain_stop(pid=None)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.changes(after), [])
+
+    def test_drain_stop_on_a_redis_error_reply_stops_nothing(self):
+        done, after = self.drain_stop(set_reply="MISCONF Redis is configured to save RDB snapshots")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [], "stopped a daemon it never flagged")
+        self.assertIn("MISCONF", done.stdout)
+
+    def test_a_restart_on_a_redis_error_reply_restarts_nothing(self):
+        self.record(4242, "releases/old")
+        done, after = self.run_restart(set_reply="MISCONF Redis is configured to save RDB snapshots")
+        self.assertEqual(self.kickstarted(after), [])
+
+    def test_drain_stop_with_unreadable_slots_lifts_its_flag(self):
+        done, after = self.drain_stop(free="WRONGTYPE")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(self.changes(after), [])
+        self.assertNotIn(f"{self.GATE}:draining", after["redis"])
+        self.assertIn("cannot read its free slots (WRONGTYPE)", done.stderr)
+
+    def test_an_interrupted_drain_stop_lifts_its_flag(self):
+        with open(self.state, "w") as f:
+            json.dump({"pids": {self.LABEL: 4242}, "launchctl": [], "redis": {self.GATE: 1}}, f)
+        proc = subprocess.Popen(["bash", RESTARTER, "drain-stop", "patch"], env={**self.env, "DRAIN_POLL_SECS": "0.2"},
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        # Interrupt it mid-wait: once its flag is set and it has polled again.
+        deadline = time.time() + 20
+        while f"{self.GATE}:draining" not in read(self.state) and time.time() < deadline:
+            time.sleep(0.1)
+        time.sleep(0.5)
+        proc.terminate()
+        out, err = proc.communicate(timeout=20)
+        with open(self.state) as f:
+            after = json.load(f)
+        self.assertEqual(proc.returncode, 1, out + err)
+        self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left the daemon refusing work")
+        self.assertEqual(self.changes(after), [])
+        self.assertIn("interrupted", out)
+
+    def test_drain_restart_waits_then_kickstarts(self):
+        self.env["DRAIN_POLL_SECS"] = "0"
+        done, after = self.run_restart(mode=["drain-restart", "patch"], free=[1, 2])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [f"kickstart -k gui/{os.getuid()}/{self.LABEL}"])
+        self.assertIn("restarted patch (pid 4242): no run in flight", done.stdout)
 
 
 class DaemonPlistTest(unittest.TestCase):
