@@ -15,7 +15,14 @@
      only. Agency starts claude and its python tools in process groups of
      their own, so after a crash or a SIGKILL they keep running: unlike
      systemd's cgroup on the Linux boxes, launchd does not reap them (README,
-     "Orphaned runs"). -->
+     "Orphaned runs").
+     Nice 10: the daemon and everything it starts run at nice 10. Every
+     descendant inherits it, in whatever process group (claude's Bash tool
+     gives each command a group of its own), and an unprivileged process can
+     raise its nice but never lower it. So an agent run, whatever it spawns,
+     schedules at a lower priority than the owner's and builders' work at
+     nice 0: both still run, but contended CPU favours nice 0 (12/01: a run's
+     80 busy loops held the Mac's load at ~830). -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
@@ -44,6 +51,8 @@
   <integer>30</integer>
   <key>ExitTimeOut</key>
   <integer>330</integer>
+  <key>Nice</key>
+  <integer>10</integer>
   <key>ProcessType</key>
   <string>Standard</string>
 </dict>

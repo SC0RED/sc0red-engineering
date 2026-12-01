@@ -66,6 +66,7 @@ If the plan turns out to be wrong mid-build, stop, and don't improvise. Call `bo
 ## 4. Verify
 
 - Run the full `make` once on the final head, through the shared lock: `~/.claude/hooks/make-verified /Volumes/SSD/tmp/intake-lock.sh`. While fixing, run only the failing target. Never push red.
+- To prove a fix for a test that was flaky under load, drive the timing through the test's own injectable clock or delay, the way the fix exercises it. The Mac is shared with the owner and the other builders, so a run never manufactures machine-wide load to reproduce timing: no busy loops, `yes` or stress tools, and never the whole suite under load. Repeat the ONE test instead (`cargo nextest run -E 'test(=<full::test::path>)'`, an exact match, with `binary(<name>)` added when the path repeats across binaries, or the repo's equivalent; through the lock, under `timeout 600`).
 - Run `~/.claude/hooks/astra-verify --context <file>`, where the file holds the approved plan and why the change exists. A "do not merge" verdict is a finding: fix it, commit, run a new `make`, and run `astra-verify --previous <verdict>`. If a finding comes back after you disagreed with it in the context, call `board_block` with both sides.
 - For a NeuroBloom app change, walk it in the simulator and keep the evidence for the PR. Shut down every simulator you booted.
 
