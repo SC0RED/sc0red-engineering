@@ -300,6 +300,22 @@ class SyncTest(unittest.TestCase):
         self.assertIn("already installed", done.stdout)
         self.assertEqual(sum("run download" in c for c in self.gh_calls()), 1)
 
+    def test_a_current_release_without_agency_is_rebuilt_for_the_same_run(self):
+        # A release installed before the sync built Agency: tools and contracts
+        # only, under the old name, with the same run already recorded.
+        self.artifact(101, self.sha1)
+        self.synced(101)
+        old = f"{self.sha1[:12]}-{self.ag['a'][:12]}"
+        os.rename(os.path.join(self.releases, self.name(self.sha1, "a")), os.path.join(self.releases, old))
+        shutil.rmtree(os.path.join(self.releases, old, "agency"))
+        os.remove(os.path.join(self.runtime, "current"))
+        os.symlink(f"releases/{old}", os.path.join(self.runtime, "current"))
+        done = self.synced(101)
+        self.assertNotIn("already installed", done.stdout)
+        self.assertEqual(self.current(), "releases/" + self.name(self.sha1, "a"))
+        self.assertTrue(os.access(os.path.join(self.runtime, "current", "agency", "agency"), os.X_OK))
+        self.assertEqual(read(os.path.join(self.runtime, "state", "previous")).strip(), f"releases/{old}")
+
     def test_a_new_run_of_the_live_release_does_not_rebuild_it(self):
         self.artifact(101, self.sha1)
         self.synced(101)

@@ -156,8 +156,10 @@ run_id=$("$GH" run list -R "$AGENCY_REPO" --workflow "$DEPLOY_WORKFLOW" --status
   --limit 1 --json databaseId --jq '.[0].databaseId // empty') || die "cannot list $AGENCY_REPO deploy runs"
 [ -n "$run_id" ] || die "no successful $DEPLOY_WORKFLOW run on $AGENCY_REPO"
 
+# A current release from before the sync built Agency (no agency/ in it) is
+# not installed yet, even for the same run: it is built in the new layout.
 installed_run=$(cat "$RUNTIME/state/run-id" 2>/dev/null || true)
-if [ "$run_id" = "$installed_run" ] && complete "$RUNTIME/current"; then
+if [ "$run_id" = "$installed_run" ] && complete "$RUNTIME/current" && [ -x "$RUNTIME/current/agency/agency" ]; then
   log "run $run_id already installed ($(readlink "$RUNTIME/current"))"
   exit 0
 fi
