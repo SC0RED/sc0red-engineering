@@ -6,8 +6,8 @@
 # Loads the installed workspace's agent.env, puts the 1Password service
 # account's token (the login-keychain item agent.env names in
 # OP_SERVICE_ACCOUNT_KEYCHAIN_ITEM) in the environment for Agency's
-# SecretManager, and execs the installed agency binary through
-# run_on_release.sh, so the job's pid is the daemon's. `make install-daemon`
+# SecretManager, and execs the agency binary of the release `current` names
+# through run_on_release.sh, so the job's pid is the daemon's. `make install-daemon`
 # installs this beside run_on_release.sh; launchd runs that copy.
 #
 # The login keychain is locked from a reboot until the owner logs in; until
@@ -31,5 +31,5 @@ OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -s "$OP_SERVICE_ACCOUN
   || fail "no login-keychain item $OP_SERVICE_ACCOUNT_KEYCHAIN_ITEM (keychain locked until login, or item missing)"
 export OP_SERVICE_ACCOUNT_TOKEN
 
-printf 'start-daemon: %s starting %s on port %s at %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$agent" "$PORT" "$RUNTIME/agency/agency"
-exec "$RUNTIME/bin/run_on_release.sh" "$RUNTIME/agency/agency"
+printf 'start-daemon: %s starting %s on port %s on release %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$agent" "$PORT" "$(readlink "$RUNTIME/current")"
+exec "$RUNTIME/bin/run_on_release.sh" "$RUNTIME/current/agency/agency"

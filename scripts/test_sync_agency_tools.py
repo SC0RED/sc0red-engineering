@@ -1,6 +1,7 @@
 """scripts/sync_agency_tools.sh, scripts/run_on_release.sh and
-scripts/restart_stale_daemons.sh against a fake gh, uv, launchctl and
-redis-cli and a local agency-tools origin, all in temporary directories.
+scripts/restart_stale_daemons.sh against a fake gh, uv, cargo, launchctl,
+redis-cli and team_db.sh and local agency-tools and Agency origins, all in
+temporary directories.
 
 Run: python3 scripts/test_sync_agency_tools.py   (make test-sync)
 """
@@ -57,6 +58,26 @@ if not os.path.exists(".venv/bin/python"):
 """
 
 
+# Builds the checkout it runs in: an `agency` that prints the checkout's
+# VERSION, in CARGO_TARGET_DIR, plus a file standing in for cargo's cache.
+FAKE_CARGO = """#!/usr/bin/env python3
+import os, sys
+if os.environ.get("FAKE_CARGO_FAIL"):
+    sys.exit("fake cargo: error[E0425]")
+assert sys.argv[1:] == ["build", "--quiet", "--release", "--locked", "--bin", "agency"], sys.argv
+open(os.environ["FAKE_GH_STATE"] + ".cargo", "a").write(os.getcwd() + "\\n")
+release = os.path.join(os.environ["CARGO_TARGET_DIR"], "release")
+os.makedirs(release, exist_ok=True)
+with open(os.path.join(release, "agency"), "w") as f:
+    f.write("#!/bin/sh\\necho agency " + open("VERSION").read().strip() + "\\n")
+os.chmod(os.path.join(release, "agency"), 0o755)
+with open(os.path.join(release, "deps.rlib"), "wb") as f:
+    f.write(b"x" * 2 * 1024 * 1024)
+"""
+
+AGENCY_SCRIPTS = ("agency_mcp_server.py", "provision_database.sh", "lifecycle_provision.sql")
+
+
 def read(path, mode="r"):
     with open(path, mode) as f:
         return f.read()
@@ -76,7 +97,8 @@ class SyncTest(unittest.TestCase):
         self.releases = os.path.join(self.runtime, "releases")
         bin_dir = os.path.join(self.tmp, "bin")
         os.makedirs(bin_dir)
-        for name, body in (("gh", FAKE_GH), ("uv", FAKE_UV)):
+        # rustup beside cargo: the sync builds only with rustup's cargo.
+        for name, body in (("gh", FAKE_GH), ("uv", FAKE_UV), ("cargo", FAKE_CARGO), ("rustup", "#!/bin/sh\n")):
             path = os.path.join(bin_dir, name)
             with open(path, "w") as f:
                 f.write(body)
@@ -89,36 +111,71 @@ class SyncTest(unittest.TestCase):
         self.sha1 = git("rev-parse", "HEAD", cwd=self.origin)
         self.commit("agency_tools/v2.py", "")
         self.sha2 = git("rev-parse", "HEAD", cwd=self.origin)
+        # The Agency origin: one commit per Agency the runs name, by letter, each
+        # with the scripts a release carries and one more migration than the last.
+        self.agency_origin = os.path.join(self.tmp, "Agency")
+        os.makedirs(os.path.join(self.agency_origin, "scripts"))
+        os.makedirs(os.path.join(self.agency_origin, "migrations"))
+        git("init", "-q", cwd=self.agency_origin)
+        self.ag = {}
+        for number, letter in enumerate("acde", start=1):
+            for script in AGENCY_SCRIPTS:
+                self.commit(f"scripts/{script}", f"{script} {letter}", repo=self.agency_origin)
+            self.commit(f"migrations/{number:04d}_{letter}.sql", "", repo=self.agency_origin)
+            self.commit("VERSION", letter, repo=self.agency_origin)
+            self.ag[letter] = git("rev-parse", "HEAD", cwd=self.agency_origin)
         self.state = os.path.join(self.tmp, "gh-state.json")
         self.artifacts = {}
-        # The sync's last step, recorded: each call appends what `current` was then.
+        # The daemons and the team database, recorded in one log in call order:
+        # each restarter call appends its mode and what `current` was then;
+        # each provisioning, the release it was given.
         self.restarts = os.path.join(self.tmp, "restarts")
         self.restarter = os.path.join(bin_dir, "restart-daemons")
         with open(self.restarter, "w") as f:
-            f.write('#!/usr/bin/env bash\nreadlink "$AGENCY_RUNTIME_DIR/current" >> "$FAKE_RESTARTS"\n'
+            f.write('#!/usr/bin/env bash\necho "${1:-restart} $(readlink "$AGENCY_RUNTIME_DIR/current")" >> "$FAKE_RESTARTS"\n'
+                    'case "${1:-}" in stop) exit "${FAKE_STOP_STATUS:-0}" ;; start) exit 0 ;; esac\n'
                     'exit "${FAKE_RESTART_STATUS:-0}"\n')
         os.chmod(self.restarter, 0o755)
+        self.team_db = os.path.join(bin_dir, "team-db")
+        with open(self.team_db, "w") as f:
+            f.write('#!/usr/bin/env bash\n'
+                    'if [ "$1" = pending ]; then\n'
+                    '  [ -f "$2" ] || { echo "no migrations file $2"; exit 1; }\n'
+                    '  [ -z "${FAKE_DB_DOWN:-}" ] || { echo "team-db: cannot read agency_team"; exit 1; }\n'
+                    '  echo "${FAKE_PENDING:-0}"; exit 0\n'
+                    'fi\n'
+                    'echo "provision $1" >> "$FAKE_RESTARTS"\n'
+                    'exit "${FAKE_PROVISION_STATUS:-0}"\n')
+        os.chmod(self.team_db, 0o755)
         self.env = {
             **os.environ, **GIT_ENV,
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "AGENCY_RUNTIME_DIR": self.runtime,
             "AGENCY_TOOLS_REMOTE": self.origin,
+            "AGENCY_REMOTE": self.agency_origin,
             "SYNC_VERIFY_MODULES": "agency_tools",
             "FAKE_GH_STATE": self.state,
             "FAKE_UV_PYTHON": sys.executable,
             "UV_CACHE_DIR": os.path.join(self.tmp, "uv-cache"),
             "RESTART_DAEMONS": self.restarter,
+            "TEAM_DB": self.team_db,
             "FAKE_RESTARTS": self.restarts,
         }
 
-    def commit(self, path, text):
-        with open(os.path.join(self.origin, path), "w") as f:
+    def commit(self, path, text, repo=None):
+        repo = repo or self.origin
+        with open(os.path.join(repo, path), "w") as f:
             f.write(text)
-        git("add", path, cwd=self.origin)
-        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", path, cwd=self.origin)
+        git("add", path, cwd=repo)
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", path, cwd=repo)
 
-    def artifact(self, run_id, at_sha, agency_sha="a" * 40, contract="v1", tamper=False, info=None,
+    def name(self, at_sha, letter):
+        """The release of agency-tools at_sha and the Agency named by letter."""
+        return f"{self.ag[letter][:12]}-{at_sha[:12]}"
+
+    def artifact(self, run_id, at_sha, agency_sha=None, contract="v1", tamper=False, info=None,
                  summed=("build.info", "contracts.tar")):
+        agency_sha = agency_sha or self.ag["a"]
         d = os.path.join(self.tmp, f"artifact-{run_id}")
         os.makedirs(d)
         with open(os.path.join(d, "build.info"), "w") as f:
@@ -183,7 +240,7 @@ class SyncTest(unittest.TestCase):
     def test_installs_the_runs_tools_and_contracts(self):
         self.artifact(101, self.sha1)
         self.synced(101)
-        name = f"{self.sha1}-{'a' * 12}"
+        name = self.name(self.sha1, "a")
         self.assertEqual(self.current(), f"releases/{name}")
         self.assertEqual(self.head(), self.sha1)
         contracts = os.path.join(self.runtime, "current", "contracts", "claims-v1", "claims.json")
@@ -193,6 +250,48 @@ class SyncTest(unittest.TestCase):
         # Built off to the side, then renamed in: nothing left behind.
         self.assertTrue(all("/releases/.build." in d for d in self.uv_dirs()), self.uv_dirs())
         self.assertEqual(self.listing(), [name])
+
+    def cargo_dirs(self):
+        path = self.state + ".cargo"
+        return read(path).splitlines() if os.path.exists(path) else []
+
+    def test_installs_the_runs_agency_built_for_this_mac(self):
+        self.artifact(101, self.sha1, agency_sha=self.ag["c"])
+        done = self.synced(101)
+        agency = os.path.join(self.runtime, "current", "agency")
+        out = subprocess.run([os.path.join(agency, "agency")], capture_output=True, text=True).stdout
+        self.assertEqual(out, "agency c\n")
+        for script in AGENCY_SCRIPTS:
+            self.assertEqual(read(os.path.join(agency, "scripts", script)), f"{script} c")
+        self.assertTrue(os.access(os.path.join(agency, "scripts", "provision_database.sh"), os.X_OK))
+        self.assertEqual(read(os.path.join(agency, "build.info")), f"sha={self.ag['c']}\n")
+        self.assertEqual(read(os.path.join(agency, "migrations")), "1\n2\n")
+        self.assertIn(f"built Agency {self.ag['c']} for this Mac", done.stdout)
+        # One source worktree and one build cache, kept for the next build.
+        self.assertEqual(self.cargo_dirs(), [os.path.join(self.runtime, "agency-src")])
+        self.assertTrue(os.path.isdir(os.path.join(self.runtime, "agency-target", "release")))
+
+    def test_each_new_agency_is_built_in_the_same_checkout(self):
+        self.artifact(101, self.sha1)
+        self.artifact(102, self.sha1, agency_sha=self.ag["e"])
+        self.synced(101)
+        self.synced(102)
+        self.assertEqual(self.current(), "releases/" + self.name(self.sha1, "e"))
+        out = subprocess.run([os.path.join(self.runtime, "current", "agency", "agency")],
+                             capture_output=True, text=True).stdout
+        self.assertEqual(out, "agency e\n")
+        self.assertEqual(read(os.path.join(self.runtime, "current", "agency", "migrations")), "1\n2\n3\n4\n")
+        # The release before keeps its own agency.
+        old = os.path.join(self.releases, self.name(self.sha1, "a"), "agency", "agency")
+        self.assertEqual(subprocess.run([old], capture_output=True, text=True).stdout, "agency a\n")
+        self.assertEqual(len(set(self.cargo_dirs())), 1)
+
+    def test_a_build_cache_over_its_cap_is_deleted(self):
+        self.artifact(101, self.sha1)
+        done = self.synced(101, AGENCY_TARGET_CAP_MB="1")
+        self.assertIn("deleted the Agency build cache", done.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.runtime, "agency-target")))
+        self.assertTrue(os.access(os.path.join(self.runtime, "current", "agency", "agency"), os.X_OK))
 
     def test_the_same_run_is_not_downloaded_again(self):
         self.artifact(101, self.sha1)
@@ -207,17 +306,17 @@ class SyncTest(unittest.TestCase):
         self.artifact(102, self.sha1)
         done = self.synced(102, FAKE_UV_FAIL="1")
         self.assertIn("already current", done.stdout)
-        self.assertEqual(self.current(), f"releases/{self.sha1}-{'a' * 12}")
+        self.assertEqual(self.current(), "releases/" + self.name(self.sha1, "a"))
         self.assertEqual(read(os.path.join(self.runtime, "state", "run-id")).strip(), "102")
         self.assertEqual(len(self.uv_dirs()), 1)
 
     def test_a_complete_release_is_reused_never_rebuilt(self):
         # Back to a matched set already on disk: no uv, no checkout, same files.
         self.artifact(101, self.sha1)
-        self.artifact(102, self.sha2, agency_sha="c" * 40)
+        self.artifact(102, self.sha2, agency_sha=self.ag["c"])
         self.artifact(103, self.sha1)
         self.synced(101)
-        first = f"{self.sha1}-{'a' * 12}"
+        first = self.name(self.sha1, "a")
         marker = read(os.path.join(self.releases, first, ".complete"))
         self.synced(102)
         done = self.synced(103, FAKE_UV_FAIL="1")
@@ -226,9 +325,10 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.head(), self.sha1)
         self.assertEqual(read(os.path.join(self.releases, first, ".complete")), marker)
         self.assertEqual(len(self.uv_dirs()), 2)
+        self.assertEqual(len(self.cargo_dirs()), 2)
 
     def test_a_release_dir_without_complete_is_rebuilt(self):
-        name = f"{self.sha1}-{'a' * 12}"
+        name = self.name(self.sha1, "a")
         os.makedirs(os.path.join(self.releases, name, "agency-tools"))
         with open(os.path.join(self.releases, name, "junk"), "w") as f:
             f.write("half a build")
@@ -244,17 +344,17 @@ class SyncTest(unittest.TestCase):
         self.artifact(101, self.sha1)
         done = self.synced(101)
         self.assertIn("removed abandoned .build.dead01", done.stdout)
-        self.assertEqual(self.listing(), [f"{self.sha1}-{'a' * 12}"])
+        self.assertEqual(self.listing(), [self.name(self.sha1, "a")])
 
     # --- cleanup ------------------------------------------------------------
 
     def test_young_releases_are_kept_old_ones_deleted(self):
         self.artifact(101, self.sha1)
-        self.artifact(102, self.sha2, agency_sha="c" * 40)
-        self.artifact(103, self.sha1, agency_sha="d" * 40)
-        self.artifact(104, self.sha2, agency_sha="e" * 40)
-        r1, r2, r3, r4 = (f"{self.sha1}-{'a' * 12}", f"{self.sha2}-{'c' * 12}",
-                          f"{self.sha1}-{'d' * 12}", f"{self.sha2}-{'e' * 12}")
+        self.artifact(102, self.sha2, agency_sha=self.ag["c"])
+        self.artifact(103, self.sha1, agency_sha=self.ag["d"])
+        self.artifact(104, self.sha2, agency_sha=self.ag["e"])
+        r1, r2, r3, r4 = (self.name(self.sha1, "a"), self.name(self.sha2, "c"),
+                          self.name(self.sha1, "d"), self.name(self.sha2, "e"))
         for run in (101, 102, 103):
             self.synced(run)
         # 101 is neither current nor previous, but built today: kept.
@@ -269,7 +369,7 @@ class SyncTest(unittest.TestCase):
         self.synced(104)
         self.assertEqual(self.listing(), sorted([r2, r3, r4]))
         self.age(r2, 8)
-        self.artifact(105, self.sha2, agency_sha="e" * 40)
+        self.artifact(105, self.sha2, agency_sha=self.ag["e"])
         self.synced(105)
         self.assertEqual(self.listing(), sorted([r3, r4]))
         self.assertEqual(read(os.path.join(self.runtime, "state", "previous")).strip(), f"releases/{r3}")
@@ -279,9 +379,9 @@ class SyncTest(unittest.TestCase):
 
     def test_old_current_and_previous_are_kept(self):
         self.artifact(101, self.sha1)
-        self.artifact(102, self.sha2, agency_sha="c" * 40)
-        self.artifact(103, self.sha2, agency_sha="c" * 40)
-        r1, r2 = f"{self.sha1}-{'a' * 12}", f"{self.sha2}-{'c' * 12}"
+        self.artifact(102, self.sha2, agency_sha=self.ag["c"])
+        self.artifact(103, self.sha2, agency_sha=self.ag["c"])
+        r1, r2 = self.name(self.sha1, "a"), self.name(self.sha2, "c")
         self.synced(101)
         self.synced(102)
         self.age(r1, 30)
@@ -293,9 +393,9 @@ class SyncTest(unittest.TestCase):
         # Built 20 days ago, current until today: a daemon started on it
         # yesterday keeps its release through two swaps in a row.
         self.artifact(101, self.sha1)
-        self.artifact(102, self.sha2, agency_sha="c" * 40)
-        self.artifact(103, self.sha1, agency_sha="d" * 40)
-        r1, r2, r3 = (f"{self.sha1}-{'a' * 12}", f"{self.sha2}-{'c' * 12}", f"{self.sha1}-{'d' * 12}")
+        self.artifact(102, self.sha2, agency_sha=self.ag["c"])
+        self.artifact(103, self.sha1, agency_sha=self.ag["d"])
+        r1, r2, r3 = (self.name(self.sha1, "a"), self.name(self.sha2, "c"), self.name(self.sha1, "d"))
         self.synced(101)
         self.age(r1, 20, in_use_days=0)
         self.synced(102)
@@ -303,7 +403,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.listing(), sorted([r1, r2, r3]))
         # Seven days after it was last current or previous, it goes.
         self.age(r1, 20, in_use_days=8)
-        self.artifact(104, self.sha2, agency_sha="e" * 40)
+        self.artifact(104, self.sha2, agency_sha=self.ag["e"])
         self.synced(104)
         self.assertNotIn(r1, self.listing())
         self.assertFalse(os.path.exists(os.path.join(self.runtime, "state", "in-use", r1)))
@@ -312,9 +412,9 @@ class SyncTest(unittest.TestCase):
         # An interrupted swap (killed between the two writes) must never leave
         # the old current unprotected: previous is written first.
         self.artifact(101, self.sha1)
-        self.artifact(102, self.sha2, agency_sha="c" * 40)
+        self.artifact(102, self.sha2, agency_sha=self.ag["c"])
         self.synced(101)
-        r1 = f"{self.sha1}-{'a' * 12}"
+        r1 = self.name(self.sha1, "a")
         stop = os.path.join(self.tmp, "stop-python")
         os.makedirs(stop)
         with open(os.path.join(stop, "python3"), "w") as f:
@@ -330,7 +430,7 @@ class SyncTest(unittest.TestCase):
     def test_an_incomplete_current_is_refused_not_rebuilt(self):
         self.artifact(101, self.sha1)
         self.synced(101)
-        name = f"{self.sha1}-{'a' * 12}"
+        name = self.name(self.sha1, "a")
         os.remove(os.path.join(self.releases, name, ".complete"))
         self.artifact(102, self.sha1)
         done = self.sync(102)
@@ -344,7 +444,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn(want, done.stdout + done.stderr)
         self.assertIn("current left as it was", done.stdout + done.stderr)
-        self.assertEqual(self.current(), f"releases/{self.sha1}-{'a' * 12}")
+        self.assertEqual(self.current(), "releases/" + self.name(self.sha1, "a"))
         self.assertEqual(read(os.path.join(self.runtime, "state", "run-id")).strip(), "101")
         # No half-built release is ever under releases/.
         for name in self.listing():
@@ -377,6 +477,20 @@ class SyncTest(unittest.TestCase):
     def test_an_unknown_tools_sha_is_refused(self):
         self.refused({"at_sha": "e" * 40}, "cannot fetch agency-tools")
 
+    def test_a_failed_agency_build_keeps_current(self):
+        self.refused({"at_sha": self.sha2}, "cargo build failed for Agency", FAKE_CARGO_FAIL="1")
+
+    def test_a_cargo_that_is_not_rustups_is_refused(self):
+        # Homebrew's cargo ahead of rustup's on the job's PATH would ignore
+        # Agency's rust-toolchain.toml.
+        brew = os.path.join(self.tmp, "brew-bin")
+        os.makedirs(brew)
+        shutil.copy(os.path.join(self.tmp, "bin", "cargo"), os.path.join(brew, "cargo"))
+        self.refused({"at_sha": self.sha2}, "is not rustup's cargo", PATH=f"{brew}:{self.env['PATH']}")
+
+    def test_an_unknown_agency_sha_is_refused(self):
+        self.refused({"at_sha": self.sha2, "agency_sha": "f" * 40}, "cannot fetch Agency")
+
     def test_a_failed_uv_sync_keeps_current(self):
         self.refused({"at_sha": self.sha2}, "uv sync --frozen failed", FAKE_UV_FAIL="1")
 
@@ -384,7 +498,7 @@ class SyncTest(unittest.TestCase):
         self.refused({"at_sha": self.sha2}, "cannot import one of: agency_tools.missing",
                      SYNC_VERIFY_MODULES="agency_tools.missing")
         # Never marked complete, so never under releases/.
-        self.assertEqual(self.listing(), [f"{self.sha1}-{'a' * 12}"])
+        self.assertEqual(self.listing(), [self.name(self.sha1, "a")])
 
     def test_no_successful_run_installs_nothing(self):
         done = self.sync(None)
@@ -394,24 +508,113 @@ class SyncTest(unittest.TestCase):
 
     # --- every sync ends by restarting daemons left on an older release ------
 
-    def restart_calls(self):
+    def calls(self):
         return read(self.restarts).splitlines() if os.path.exists(self.restarts) else []
+
+    def restart_calls(self):
+        return [c.split(" ", 1)[1] for c in self.calls() if c.startswith("restart ")]
 
     def test_every_sync_ends_by_restarting_stale_daemons(self):
         self.artifact(101, self.sha1)
         self.synced(101)
-        new = f"releases/{self.sha1}-{'a' * 12}"
-        self.assertEqual(self.restart_calls(), [new], "restart ran before the swap, or not at all")
+        new = "releases/" + self.name(self.sha1, "a")
+        # Any daemon stopped for a migration starts first, then the stale ones restart.
+        self.assertEqual(self.calls(), [f"start {new}", f"restart {new}"], "ran before the swap, or not at all")
         self.synced(101)  # already installed: a daemon busy last time is retried
         self.artifact(102, self.sha2, tamper=True)
         self.assertEqual(self.sync(102).returncode, 1)  # refused: current unchanged
         self.assertEqual(self.restart_calls(), [new, new, new])
 
+    # --- one sync at a time ----------------------------------------------------
+
+    def holder(self):
+        """A live process whose command line names sync_agency_tools, as a sync's does."""
+        script = os.path.join(self.tmp, "sync_agency_tools.sh")
+        with open(script, "w") as f:
+            f.write("sleep 30\n")
+        proc = subprocess.Popen(["bash", script])
+        self.addCleanup(proc.wait)  # cleanups run last-in first: kill, then reap
+        self.addCleanup(proc.kill)
+        return proc.pid
+
+    def test_a_sync_exits_while_another_holds_the_lock(self):
+        pid = self.holder()
+        os.makedirs(os.path.join(self.runtime, "state"))
+        lock = os.path.join(self.runtime, "state", "sync.lock")
+        os.symlink(str(pid), lock)
+        self.artifact(101, self.sha1)
+        done = self.synced(101)
+        self.assertIn(f"sync {pid} is still running", done.stdout)
+        self.assertEqual(self.gh_calls(), [])
+        self.assertEqual(self.calls(), [], "a second sync touched the daemons")
+        self.assertIsNone(self.current())
+        self.assertEqual(os.readlink(lock), str(pid), "took a live sync's lock")
+
+    def test_a_lock_left_by_a_dead_sync_is_taken_over(self):
+        gone = subprocess.run(["bash", "-c", "echo $$"], capture_output=True, text=True).stdout.strip()
+        os.makedirs(os.path.join(self.runtime, "state"))
+        lock = os.path.join(self.runtime, "state", "sync.lock")
+        os.symlink(gone, lock)
+        self.artifact(101, self.sha1)
+        done = self.synced(101)
+        self.assertIn(f"taking over the lock of sync {gone}", done.stdout)
+        self.assertEqual(self.current(), "releases/" + self.name(self.sha1, "a"))
+        self.assertFalse(os.path.lexists(lock), "the lock outlived the sync")
+
+    # --- a release that brings migrations ---------------------------------------
+
+    def test_migrations_stop_the_daemons_and_migrate_before_the_swap(self):
+        self.artifact(101, self.sha1)
+        self.artifact(102, self.sha2, agency_sha=self.ag["c"])
+        self.synced(101)
+        old, new = "releases/" + self.name(self.sha1, "a"), "releases/" + self.name(self.sha2, "c")
+        before = len(self.calls())
+        done = self.synced(102, FAKE_PENDING="1")
+        release = os.path.join(self.releases, self.name(self.sha2, "c"))
+        self.assertEqual(self.calls()[before:], [f"stop {old}", f"provision {release}", f"start {new}", f"restart {new}"])
+        self.assertIn("migrated and provisioned the team database", done.stdout)
+        self.assertEqual(self.current(), new)
+
+    def test_no_migrations_stop_nothing(self):
+        self.artifact(101, self.sha1)
+        self.synced(101)
+        self.assertFalse([c for c in self.calls() if c.startswith(("stop", "provision"))])
+
+    def test_a_busy_daemon_leaves_current_until_a_later_sync(self):
+        self.artifact(101, self.sha1)
+        self.artifact(102, self.sha2, agency_sha=self.ag["c"])
+        self.synced(101)
+        old = "releases/" + self.name(self.sha1, "a")
+        done = self.synced(102, FAKE_PENDING="1", FAKE_STOP_STATUS="2")
+        self.assertIn("a daemon has a run in flight; current left as it was", done.stdout)
+        self.assertEqual(self.current(), old)
+        self.assertFalse([c for c in self.calls() if c.startswith("provision")])
+        self.assertEqual(read(os.path.join(self.runtime, "state", "run-id")).strip(), "101")
+        # The next sync, with the daemons idle, installs it from the built release.
+        done = self.synced(102, FAKE_PENDING="1")
+        self.assertIn(f"reusing release {self.name(self.sha2, 'c')}", done.stdout)
+        self.assertEqual(self.current(), "releases/" + self.name(self.sha2, "c"))
+
+    def test_a_failed_migration_keeps_current_and_restarts_the_daemons_on_it(self):
+        self.refused({"at_sha": self.sha2, "agency_sha": self.ag["c"]},
+                     "provisioning the team database for release", FAKE_PENDING="1", FAKE_PROVISION_STATUS="1")
+        old = "releases/" + self.name(self.sha1, "a")
+        self.assertEqual(self.calls()[-2:], [f"start {old}", f"restart {old}"])
+
+    def test_daemons_that_do_not_stop_keep_current(self):
+        self.refused({"at_sha": self.sha2, "agency_sha": self.ag["c"]},
+                     "the daemons did not all stop for the migration", FAKE_PENDING="1", FAKE_STOP_STATUS="1")
+        self.assertFalse([c for c in self.calls() if c.startswith("provision")])
+
+    def test_an_unreadable_team_database_keeps_current(self):
+        self.refused({"at_sha": self.sha2, "agency_sha": self.ag["c"]},
+                     "cannot check the team database", FAKE_DB_DOWN="1")
+
     def test_a_failed_restart_fails_the_sync_with_the_release_installed(self):
         self.artifact(101, self.sha1)
         done = self.sync(101, FAKE_RESTART_STATUS="1")
         self.assertEqual(done.returncode, 1)
-        self.assertEqual(self.current(), f"releases/{self.sha1}-{'a' * 12}")
+        self.assertEqual(self.current(), "releases/" + self.name(self.sha1, "a"))
 
     # --- run_on_release: a daemon resolves `current` once, at spawn -----------
 
@@ -437,7 +640,7 @@ class SyncTest(unittest.TestCase):
         done = self.spawn(self.daemon_env())
         self.assertEqual(done.returncode, 0, done.stderr)
         seen = json.loads(done.stdout)
-        release = os.path.realpath(os.path.join(self.releases, f"{self.sha1}-{'a' * 12}"))
+        release = os.path.realpath(os.path.join(self.releases, self.name(self.sha1, "a")))
         self.assertEqual(seen, {
             "AGENCY_TOOLS_ROOT": f"{release}/agency-tools",
             "AGENCY_PYTHON_BINARY": f"{release}/agency-tools/.venv/bin/python",
@@ -447,13 +650,32 @@ class SyncTest(unittest.TestCase):
         # launcher's) and the release it resolved.
         record = read(os.path.join(self.runtime, "state", "daemons", "patch")).splitlines()
         self.assertRegex(record[0], r"^pid=\d+$")
-        self.assertEqual(record[1], f"release=releases/{self.sha1}-{'a' * 12}")
+        self.assertEqual(record[1], "release=releases/" + self.name(self.sha1, "a"))
         # A later sync swaps `current`; what the daemon holds is still that release, whole.
-        self.artifact(102, self.sha2, agency_sha="c" * 40)
+        self.artifact(102, self.sha2, agency_sha=self.ag["c"])
         self.synced(102)
-        self.assertEqual(self.current(), f"releases/{self.sha2}-{'c' * 12}")
+        self.assertEqual(self.current(), "releases/" + self.name(self.sha2, "c"))
         self.assertEqual(git("rev-parse", "HEAD", cwd=seen["AGENCY_TOOLS_ROOT"]), self.sha1)
         self.assertEqual(read(os.path.join(seen["AGENCY_CONTRACTS_DIR"], "claims-v1", "claims.json")), "v1")
+
+    def test_the_daemon_is_its_releases_agency(self):
+        # start_daemon.sh's command, and every other path under `current`
+        # (the MCP server script), become the release's own.
+        self.artifact(101, self.sha1)
+        self.synced(101)
+        current = os.path.join(self.runtime, "current")
+        release = os.path.realpath(os.path.join(self.releases, self.name(self.sha1, "a")))
+        env = self.daemon_env(AGENCY_MCP_SERVER_SCRIPT=f"{current}/agency/scripts/agency_mcp_server.py",
+                              SSL_CERT_FILE="/etc/ssl/cert.pem")
+        probe = os.path.join(self.tmp, "probe")
+        with open(probe, "w") as f:
+            f.write('#!/bin/sh\necho "$0 $1|$AGENCY_MCP_SERVER_SCRIPT|$SSL_CERT_FILE"\n"$1"\n')
+        os.chmod(probe, 0o755)
+        done = subprocess.run(["bash", LAUNCHER, probe, f"{current}/agency/agency"], env=env,
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout, f"{probe} {release}/agency/agency|"
+                         f"{release}/agency/scripts/agency_mcp_server.py|/etc/ssl/cert.pem\nagency a\n")
 
     def test_a_daemon_env_off_current_is_refused(self):
         self.artifact(101, self.sha1)
@@ -475,7 +697,7 @@ state = json.load(open(path))
 args = sys.argv[1:]
 state["launchctl"].append(" ".join(args))
 json.dump(state, open(path, "w"))
-label = args[-1].rsplit("/", 1)[1]
+label = os.path.basename(args[-1]).removesuffix(".plist")
 if args[0] == "print":
     pid = state["pids"].get(label)
     if pid is None:
@@ -483,8 +705,15 @@ if args[0] == "print":
     print(f"{args[-1]} = {{\\n\\tstate = running\\n\\tpid = {pid}\\n}}")
 elif args[:2] == ["kickstart", "-k"]:
     sys.exit(1 if state.get("kickstart_fails") else 0)
+elif args[0] == "bootout":
+    state["pids"].pop(label, None)
+elif args[0] == "bootstrap":
+    if state.get("bootstrap_fails"):
+        sys.exit(5)
+    state["pids"][label] = 9999
 else:
     sys.exit("fake launchctl: unexpected " + " ".join(args))
+json.dump(state, open(path, "w"))
 """
 
 # Just the commands restart_stale_daemons.sh sends, on one JSON keyspace.
@@ -526,10 +755,7 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.runtime = os.path.join(self.tmp, "runtime")
         os.makedirs(os.path.join(self.runtime, "releases", "new"))
         os.symlink(self.CURRENT, os.path.join(self.runtime, "current"))
-        workspace = os.path.join(self.runtime, "workspaces", "patch")
-        os.makedirs(workspace)
-        with open(os.path.join(workspace, "agent.env"), "w") as f:
-            f.write("PORT=8810\nREDIS_URL=redis://127.0.0.1:6379/1\nMAX_CONCURRENT_RUNS=2\n")
+        self.add_agent("patch", 1)
         bin_dir = os.path.join(self.tmp, "bin")
         os.makedirs(bin_dir)
         for name, body in (("launchctl", FAKE_LAUNCHCTL), ("redis-cli", FAKE_REDIS_CLI)):
@@ -539,20 +765,28 @@ class RestartStaleDaemonsTest(unittest.TestCase):
             os.chmod(fake, 0o755)
         self.state = os.path.join(self.tmp, "state.json")
         self.env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                    "AGENCY_RUNTIME_DIR": self.runtime, "FAKE_STATE": self.state}
+                    "AGENCY_RUNTIME_DIR": self.runtime, "FAKE_STATE": self.state,
+                    "STOP_JOB": os.path.join(HERE, "stop_launchd_job.sh"), "STOP_JOB_POLL_SECS": "0",
+                    "LAUNCH_AGENTS_DIR": os.path.join(self.tmp, "LaunchAgents")}
 
-    def record(self, pid, release):
+    def add_agent(self, agent, database):
+        workspace = os.path.join(self.runtime, "workspaces", agent)
+        os.makedirs(workspace)
+        with open(os.path.join(workspace, "agent.env"), "w") as f:
+            f.write(f"PORT=8810\nREDIS_URL=redis://127.0.0.1:6379/{database}\nMAX_CONCURRENT_RUNS=2\n")
+
+    def record(self, pid, release, agent="patch"):
         records = os.path.join(self.runtime, "state", "daemons")
         os.makedirs(records, exist_ok=True)
-        with open(os.path.join(records, "patch"), "w") as f:
+        with open(os.path.join(records, agent), "w") as f:
             f.write(f"pid={pid}\nrelease={release}\n")
 
-    def run_restart(self, pid=4242, free=2, **state):
+    def run_restart(self, pid=4242, free=2, pids=None, mode=(), **state):
         redis = {self.GATE: free, **state.pop("redis", {})}
         with open(self.state, "w") as f:
-            json.dump({"pids": {} if pid is None else {self.LABEL: pid}, "launchctl": [],
+            json.dump({"pids": {**({} if pid is None else {self.LABEL: pid}), **(pids or {})}, "launchctl": [],
                        "redis": redis, **state}, f)
-        done = subprocess.run(["bash", RESTARTER], env=self.env, capture_output=True, text=True)
+        done = subprocess.run(["bash", RESTARTER, *mode], env=self.env, capture_output=True, text=True)
         with open(self.state) as f:
             return done, json.load(f)
 
@@ -615,6 +849,79 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertNotIn(f"{self.GATE}:draining", after["redis"])
 
+    # --- stop and start, around a migration --------------------------------------
+
+    def changes(self, after):
+        """The launchctl calls that change something, in order."""
+        return [c for c in after["launchctl"] if not c.startswith("print")]
+
+    def stopped_list(self):
+        path = os.path.join(self.runtime, "state", "stopped-daemons")
+        return read(path).splitlines() if os.path.exists(path) else None
+
+    def test_stop_stops_every_idle_daemon_and_lists_it(self):
+        # Stale or not: a migration needs every daemon down.
+        self.add_agent("scarlett", 2)
+        self.record(4242, self.CURRENT)
+        done, after = self.run_restart(mode=["stop"], pids={"com.sc0red.agency-scarlett": 5151},
+                                       redis={"agency:concurrency:scarlett": 2})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        uid = os.getuid()
+        self.assertEqual(self.changes(after), [f"bootout gui/{uid}/{self.LABEL}",
+                                               f"bootout gui/{uid}/com.sc0red.agency-scarlett"])
+        self.assertEqual(self.stopped_list(), ["patch", "scarlett"])
+        self.assertEqual(self.kickstarted(after), [])
+
+    def test_stop_with_any_daemon_busy_stops_none_and_exits_2(self):
+        self.add_agent("scarlett", 2)
+        done, after = self.run_restart(mode=["stop"], pids={"com.sc0red.agency-scarlett": 5151},
+                                       redis={"agency:concurrency:scarlett": 1})
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [], "stopped a daemon while another had a run")
+        self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left an idle daemon refusing work")
+        self.assertNotIn("agency:concurrency:scarlett:draining", after["redis"])
+        self.assertIn("1 run(s) in flight", done.stdout)
+        self.assertIsNone(self.stopped_list())
+
+    def test_stop_with_no_daemon_running_stops_nothing(self):
+        done, after = self.run_restart(pid=None, mode=["stop"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [])
+
+    def test_start_bootstraps_the_stopped_daemons_once(self):
+        os.makedirs(os.path.join(self.runtime, "state"), exist_ok=True)
+        with open(os.path.join(self.runtime, "state", "stopped-daemons"), "w") as f:
+            f.write("patch\n")
+        done, after = self.run_restart(pid=None, mode=["start"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        plist = os.path.join(self.env["LAUNCH_AGENTS_DIR"], f"{self.LABEL}.plist")
+        self.assertEqual(self.changes(after), [f"bootstrap gui/{os.getuid()} {plist}"])
+        self.assertIsNone(self.stopped_list())
+        done, after = self.run_restart(pid=None, mode=["start"])
+        self.assertEqual(self.changes(after), [])
+
+    def test_a_failed_start_is_retried_by_the_next_sync(self):
+        os.makedirs(os.path.join(self.runtime, "state"), exist_ok=True)
+        with open(os.path.join(self.runtime, "state", "stopped-daemons"), "w") as f:
+            f.write("patch\n")
+        done, after = self.run_restart(pid=None, mode=["start"], bootstrap_fails=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("the next sync starts it", done.stdout)
+        self.assertEqual(self.stopped_list(), ["patch"], "forgot the daemon it could not start")
+        done, after = self.run_restart(pid=None, mode=["start"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual([c.split()[0] for c in self.changes(after)], ["bootstrap"])
+        self.assertIsNone(self.stopped_list())
+
+    def test_start_leaves_a_loaded_daemon_alone(self):
+        os.makedirs(os.path.join(self.runtime, "state"), exist_ok=True)
+        with open(os.path.join(self.runtime, "state", "stopped-daemons"), "w") as f:
+            f.write("patch\n")
+        done, after = self.run_restart(mode=["start"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [])
+        self.assertIsNone(self.stopped_list())
+
 
 class LaunchAgentTest(unittest.TestCase):
     """The launchd job's own ProgramArguments, run as launchd would run them.
@@ -631,7 +938,7 @@ class LaunchAgentTest(unittest.TestCase):
         import plistlib
 
         with open(self.PLIST) as handle:
-            text = handle.read().replace("@SCRIPT@", script).replace("@RUNTIME@", runtime).replace("@PATH@", "/usr/bin:/bin")
+            text = handle.read().replace("@SCRIPT@", script).replace("@RUNTIME@", runtime).replace("@PATH@", "/usr/bin:/bin").replace("@HOME@", runtime)
         return plistlib.loads(text.encode())
 
     def run_job(self, body, work=None):
@@ -645,6 +952,13 @@ class LaunchAgentTest(unittest.TestCase):
         status = subprocess.run(job["ProgramArguments"], env=job["EnvironmentVariables"], stdin=subprocess.DEVNULL, capture_output=True).returncode
         log = os.path.join(work, "sync.log")
         return work, status, read(log) if os.path.exists(log) else None
+
+    def test_the_job_names_its_home_and_runtime(self):
+        # rustup (cargo's proxy) and gh look under HOME; the job never relies
+        # on launchd's defaults for it.
+        env = self.rendered("/x/sync.sh", "/x")["EnvironmentVariables"]
+        self.assertEqual(env["HOME"], "/x")
+        self.assertEqual(env["AGENCY_RUNTIME_DIR"], "/x")
 
     def test_launchd_opens_no_output_path(self):
         job = self.rendered("/x/sync.sh", "/x")

@@ -1,6 +1,6 @@
 .PHONY: check check-structure no-symlinks check-workspace test-sync test-stop-launchd-job check-system-docs \
         validate-workspace tool-refs vendor-shared pyyaml sync-tools install-sync help \
-        install-agency team-db install-daemon daemon-health test-survival
+        team-db install-daemon daemon-health test-survival
 
 .DEFAULT_GOAL := check
 
@@ -45,9 +45,9 @@ check-workspace: pyyaml
 	@python3 scripts/check_workspace.py
 
 # scripts/sync_agency_tools.sh, scripts/run_on_release.sh and
-# scripts/restart_stale_daemons.sh against a fake gh, uv, launchctl and
-# redis-cli and a local agency-tools origin, all in temporary directories under
-# the repo (gitignored .validate.*/).
+# scripts/restart_stale_daemons.sh against a fake gh, uv, cargo, launchctl,
+# redis-cli and team_db.sh and local agency-tools and Agency origins, all in
+# temporary directories under the repo (gitignored .validate.*/).
 test-sync:
 	@stage=$$(mktemp -d "$(CURDIR)/.validate.XXXXXX") || { echo "test-sync: could not make a staging directory"; exit 1; }; \
 	trap 'rm -rf "$$stage"' EXIT; \
@@ -70,47 +70,33 @@ sync-tools: ## Run the agency-tools sync job now (after install-sync)
 	@launchctl print "gui/$$(id -u)/$(SYNC_LABEL)" >/dev/null 2>&1 || { echo "sync-tools: $(SYNC_LABEL) is not loaded; run make install-sync"; exit 1; }
 	@launchctl kickstart -p "gui/$$(id -u)/$(SYNC_LABEL)" && echo "sync-tools: started; see $(AGENCY_RUNTIME_DIR)/sync.log"
 
-# Copy the sync script, the daemon restarter it runs and the daemon launcher
-# into $(AGENCY_RUNTIME_DIR)/bin (each replaced by a rename, so a run never
-# reads a half-copied file), then render the launchd job (every 10 minutes and
-# at load) against that copy and (re)load it: the job never depends on this
+# Copy the sync script, the daemon restarter it runs, the daemon launcher and
+# what the restarter runs to migrate (team_db.sh, stop_launchd_job.sh) into
+# $(AGENCY_RUNTIME_DIR)/bin (each replaced by a rename, so a run never reads a
+# half-copied file), then render the launchd job (every 10 minutes and at
+# load) against that copy and (re)load it: the job never depends on this
 # checkout. Rerun after changing any of them. PATH is the directories of the
-# gh, uv, git, python3 and redis-cli this shell resolves.
-SYNC_TOOLS := gh uv git python3 redis-cli
+# tools below as this shell resolves them, in this order: cargo builds Agency
+# and must be rustup's (the only one that honours rust-toolchain.toml), so its
+# directory comes before /usr/local/bin, where Homebrew's cargo is; docker and
+# op reach the team database. HOME is this shell's (rustup, gh).
+SYNC_TOOLS := cargo gh uv git python3 redis-cli docker op
 install-sync: ## Install the scripts + load the launchd job that runs the sync
 	@for tool in $(SYNC_TOOLS); do command -v $$tool >/dev/null || { echo "install-sync: no $$tool on PATH"; exit 1; }; done; \
+	test -x "$$(dirname "$$(command -v cargo)")/rustup" || { echo "install-sync: $$(command -v cargo) is not rustup's cargo; put ~/.cargo/bin first on PATH"; exit 1; }; \
 	path=$$(for tool in $(SYNC_TOOLS); do dirname "$$(command -v $$tool)"; done | awk '!seen[$$0]++' | paste -sd: -):/usr/bin:/bin; \
 	mkdir -p "$(AGENCY_RUNTIME_DIR)/bin" "$(dir $(SYNC_PLIST))" || exit 1; \
-	install -S -m 0755 scripts/sync_agency_tools.sh scripts/restart_stale_daemons.sh scripts/run_on_release.sh "$(AGENCY_RUNTIME_DIR)/bin/" || exit 1; \
+	install -S -m 0755 scripts/sync_agency_tools.sh scripts/restart_stale_daemons.sh scripts/run_on_release.sh \
+		scripts/team_db.sh scripts/stop_launchd_job.sh "$(AGENCY_RUNTIME_DIR)/bin/" || exit 1; \
 	new="$(SYNC_PLIST).new"; trap 'rm -f "$$new"' EXIT; \
 	sed -e "s|@SCRIPT@|$(AGENCY_RUNTIME_DIR)/bin/sync_agency_tools.sh|g" -e "s|@RUNTIME@|$(AGENCY_RUNTIME_DIR)|g" \
-		-e "s|@PATH@|$$path|g" launchd/$(SYNC_LABEL).plist > "$$new" || exit 1; \
+		-e "s|@PATH@|$$path|g" -e "s|@HOME@|$(HOME)|g" launchd/$(SYNC_LABEL).plist > "$$new" || exit 1; \
 	plutil -lint -s "$$new" || { echo "install-sync: rendered plist is invalid; nothing loaded"; exit 1; }; \
 	mv "$$new" "$(SYNC_PLIST)" || exit 1; \
 	domain="gui/$$(id -u)"; \
 	scripts/stop_launchd_job.sh "$$domain/$(SYNC_LABEL)" || { echo "install-sync: $(SYNC_LABEL) did not stop; nothing loaded"; exit 1; }; \
 	launchctl bootstrap "$$domain" "$(SYNC_PLIST)" || exit 1; \
 	echo "install-sync: $(SYNC_LABEL) loaded; log $(AGENCY_RUNTIME_DIR)/sync.log"
-
-# Install the agency binary the daemons run, with the Agency scripts that go
-# with it (the MCP server the runs use, database provisioning), from an Agency
-# checkout whose target/release/agency is built from that checkout's HEAD. The
-# new copy is staged beside the old and swapped in by renames. Restart the
-# daemons after (make install-daemon), and rerun make team-db when the
-# release has new migrations.
-AGENCY_SRC ?=
-AGENCY_SCRIPTS := agency_mcp_server.py provision_database.sh lifecycle_provision.sql
-install-agency: ## Install agency from AGENCY_SRC=<Agency checkout with a release build>
-	@test -x "$(AGENCY_SRC)/target/release/agency" || { echo "install-agency: AGENCY_SRC=$(AGENCY_SRC) has no target/release/agency"; exit 1; }
-	@dest="$(AGENCY_RUNTIME_DIR)/agency"; stage="$$dest.new"; old="$$dest.previous"; \
-	rm -rf "$$stage" "$$old" && mkdir -p "$$stage/scripts" || exit 1; \
-	install -m 0755 "$(AGENCY_SRC)/target/release/agency" "$$stage/agency" || exit 1; \
-	for script in $(AGENCY_SCRIPTS); do install -m 0644 "$(AGENCY_SRC)/scripts/$$script" "$$stage/scripts/" || exit 1; done; \
-	chmod 0755 "$$stage/scripts/provision_database.sh"; \
-	echo "sha=$$(git -C "$(AGENCY_SRC)" rev-parse HEAD)" > "$$stage/build.info" || exit 1; \
-	if [ -e "$$dest" ]; then mv "$$dest" "$$old" || exit 1; fi; \
-	mv "$$stage" "$$dest" || exit 1; rm -rf "$$old"; \
-	echo "install-agency: $$dest at $$(cat "$$dest/build.info")"
 
 team-db: ## Create/start the team Postgres, then migrate + provision it (idempotent)
 	@scripts/team_db.sh
@@ -128,7 +114,7 @@ DAEMON_TOOLS := claude op gh git python3 uv make docker cargo node
 DAEMON_AGENT = $(if $(filter $(AGENT),$(AGENTS)),$(AGENT),$(error AGENT must be one of $(AGENTS)))
 install-daemon: ## Install + (re)load an agent's daemon: AGENT=patch
 	@grep -q '^PORT=' workspaces/$(DAEMON_AGENT)/agent.env || { echo "install-daemon: workspaces/$(AGENT)/agent.env has no daemon settings (PORT)"; exit 1; }
-	@test -x "$(AGENCY_RUNTIME_DIR)/agency/agency" || { echo "install-daemon: no agency at $(AGENCY_RUNTIME_DIR)/agency; run make install-agency"; exit 1; }
+	@test -x "$(AGENCY_RUNTIME_DIR)/current/agency/agency" || { echo "install-daemon: no agency in $(AGENCY_RUNTIME_DIR)/current; run make install-sync and let the sync install a release"; exit 1; }
 	@for tool in $(DAEMON_TOOLS); do command -v $$tool >/dev/null || { echo "install-daemon: no $$tool on PATH"; exit 1; }; done; \
 	path=$$(for tool in $(DAEMON_TOOLS); do dirname "$$(command -v $$tool)"; done | awk '!seen[$$0]++' | paste -sd: -):/usr/bin:/bin:/usr/sbin:/sbin; \
 	label="com.sc0red.agency-$(AGENT)"; plist="$(HOME)/Library/LaunchAgents/$$label.plist"; domain="gui/$$(id -u)"; \

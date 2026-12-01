@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
 # The team database both daemons serve from: one Docker Postgres of its own,
-# never the shared agency-dev-pg. Safe to rerun; rerun it after installing an
-# agency binary with new migrations (`make install-agency`).
+# never the shared agency-dev-pg. Safe to rerun.
+#
+#   team_db.sh [<release dir>]    provision the database with that release's
+#                                 agency and agency-tools (steps 1-3; default
+#                                 the release `current` names)
+#   team_db.sh pending <file>     print how many of the migration versions in
+#                                 <file> (a release's agency/migrations) the
+#                                 database has not applied
+#
+# scripts/sync_agency_tools.sh runs both before it swaps in a release: when
+# the release brings migrations, it stops the idle daemons and provisions with
+# that release, and swaps only once that succeeded.
 #
 #   1. The 1Password item "Agency team daemons" (Engineering vault): the
 #      daemons' shared bearer tokens and run-claim key, and both database
@@ -12,7 +22,7 @@
 #      Its superuser agency_team_admin migrates and owns; created on first
 #      run, started when stopped.
 #   3. Agency's own provisioning (scripts/provision_database.sh from the
-#      installed agency, the source of the binary it migrates with): migrate,
+#      release's agency, beside the binary it migrates with): migrate,
 #      agency-tools tables, grants, lifecycle_provision.sql, migration-verify.
 #      The daemons serve as agency_team_writer, an ordinary login.
 #
@@ -35,7 +45,18 @@ WRITER=agency_team_writer
 
 fail() { printf 'team-db: %s\n' "$*" >&2; exit 1; }
 
-[ -x "$RUNTIME/agency/agency" ] || fail "no agency installed at $RUNTIME/agency; run make install-agency"
+if [ "${1:-}" = pending ]; then
+  versions=${2:?usage: team_db.sh pending <migrations file>}
+  [ -f "$versions" ] || fail "no migrations file $versions"
+  applied=$(docker exec "$CONTAINER" psql -X -q -tA -U "$ADMIN" -d "$DATABASE" \
+    -c 'select version from _sqlx_migrations where success' 2>&1) \
+    || fail "cannot read $DATABASE's applied migrations from $CONTAINER: $applied"
+  comm -23 <(sort -u "$versions") <(printf '%s\n' "$applied" | sort -u) | grep -c . || true
+  exit 0
+fi
+
+release=$(cd "${1:-$RUNTIME/current}" 2>/dev/null && pwd -P) || fail "no release ${1:-$RUNTIME/current}; the sync installs one (make install-sync)"
+[ -x "$release/agency/agency" ] || fail "release $release has no agency/agency; the sync installs one (make install-sync)"
 OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -s "$KEYCHAIN_ITEM" -w 2>/dev/null) \
   || fail "no login-keychain item $KEYCHAIN_ITEM"
 export OP_SERVICE_ACCOUNT_TOKEN
@@ -89,12 +110,11 @@ docker exec "$CONTAINER" pg_isready -U "$ADMIN" -d "$DATABASE" >/dev/null || fai
 AGENCY_MIGRATION_DATABASE_URL=$(field admin_database_url)
 AGENCY_EVENTS_DATABASE_URL=$(field writer_database_url)
 export AGENCY_MIGRATION_DATABASE_URL AGENCY_EVENTS_DATABASE_URL
-# agency-tools from the release the daemons run, resolved once by
-# run_on_release.sh, as for a daemon.
-AGENCY_BIN="$RUNTIME/agency/agency" \
-  AGENCY_TOOLS_ROOT="$RUNTIME/current/agency-tools" \
-  AGENCY_PYTHON_BINARY="$RUNTIME/current/agency-tools/.venv/bin/python" \
-  AGENCY_CONTRACTS_DIR="$RUNTIME/current/contracts" \
+# The agency and agency-tools of one release, by its real path.
+AGENCY_BIN="$release/agency/agency" \
+  AGENCY_TOOLS_ROOT="$release/agency-tools" \
+  AGENCY_PYTHON_BINARY="$release/agency-tools/.venv/bin/python" \
+  AGENCY_CONTRACTS_DIR="$release/contracts" \
   PSQL="docker exec -i $CONTAINER psql -U $ADMIN -d $DATABASE" \
-  "$RUNTIME/bin/run_on_release.sh" "$RUNTIME/agency/scripts/provision_database.sh"
+  "$release/agency/scripts/provision_database.sh"
 echo "team-db: $DATABASE on 127.0.0.1:$HOST_PORT is migrated and provisioned; the daemons serve as $WRITER"
