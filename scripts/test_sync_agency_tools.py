@@ -731,7 +731,13 @@ if command == "SET":
     print("" if key in keys else "OK")
     keys.setdefault(key, "1")
 elif command == "LLEN":
-    print(keys.get(key, 0))
+    # A list is the free-slot count each successive LLEN sees; the last stays.
+    value = keys.get(key, 0)
+    if isinstance(value, list):
+        print(value[0])
+        keys[key] = value[1:] or value
+    else:
+        print(value)
 elif command == "DEL":
     print(1 if keys.pop(key, None) is not None else 0)
 else:
@@ -921,6 +927,65 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.changes(after), [])
         self.assertIsNone(self.stopped_list())
+
+    # --- drain-stop: make install-daemon's stop ------------------------------
+
+    def drain_stop(self, **kwargs):
+        return self.run_restart(mode=["drain-stop", "patch"], **kwargs)
+
+    def test_drain_stop_waits_for_the_runs_in_flight_then_stops(self):
+        self.env["DRAIN_POLL_SECS"] = "0"
+        done, after = self.drain_stop(free=[0, 1, 1, 2])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [f"bootout gui/{os.getuid()}/{self.LABEL}"])
+        self.assertIn("waiting for 2 run(s) in flight", done.stdout)
+        self.assertIn("waiting for 1 run(s) in flight", done.stdout)
+        self.assertIn("stopped patch (pid 4242): no run in flight", done.stdout)
+        # The stopped daemon keeps the flag; the next one's boot clears it.
+        self.assertIn(f"{self.GATE}:draining", after["redis"])
+
+    def test_drain_stop_of_an_idle_daemon_stops_it_at_once(self):
+        done, after = self.drain_stop()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [f"bootout gui/{os.getuid()}/{self.LABEL}"])
+        self.assertNotIn("waiting", done.stdout)
+
+    def test_drain_stop_at_its_limit_stops_nothing_and_lifts_the_flag(self):
+        self.env.update(DRAIN_POLL_SECS="0", DRAIN_STOP_TIMEOUT_SECS="0")
+        done, after = self.drain_stop(free=1)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [], "stopped a daemon with a run in flight")
+        self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left the daemon refusing work")
+        self.assertIn("1 run(s) still in flight", done.stdout)
+
+    def test_drain_stop_under_another_stops_flag_leaves_that_flag(self):
+        self.env.update(DRAIN_POLL_SECS="0", DRAIN_STOP_TIMEOUT_SECS="0")
+        done, after = self.drain_stop(free=1, redis={f"{self.GATE}:draining": "1"})
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(f"{self.GATE}:draining", after["redis"], "removed a flag it did not set")
+
+    def test_drain_stop_with_unreachable_redis_stops_nothing(self):
+        done, after = self.drain_stop(redis_down=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(self.changes(after), [])
+        self.assertIn("cannot reach its Redis", done.stdout)
+
+    def test_drain_stop_of_a_daemon_not_running_just_unloads_it(self):
+        done, after = self.drain_stop(pid=None)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [])
+
+
+class DaemonPlistTest(unittest.TestCase):
+    """launchd cuts a gui-domain job's ExitTimeOut to 60 s; the plist says so."""
+
+    def test_exit_timeout_is_what_launchd_allows(self):
+        import plistlib
+
+        path = os.path.join(os.path.dirname(HERE), "launchd", "com.sc0red.agency-daemon.plist")
+        with open(path, "rb") as handle:
+            job = plistlib.loads(handle.read().replace(b"@", b"x"))
+        self.assertLessEqual(job["ExitTimeOut"], 60)
 
 
 class LaunchAgentTest(unittest.TestCase):

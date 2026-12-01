@@ -54,8 +54,10 @@ test-sync:
 	TMPDIR="$$stage" python3 scripts/test_sync_agency_tools.py >"$$stage/out" 2>&1 \
 		&& echo "test-sync: OK" || { cat "$$stage/out"; exit 1; }
 
-# scripts/stop_launchd_job.sh against a fake launchctl (install-daemon waits for
-# launchd to let the old job go before it swaps anything), in a temporary
+# scripts/stop_launchd_job.sh against a fake launchctl (every stop waits for
+# launchd to let the old job go before anything is swapped; install-daemon's
+# goes through restart_stale_daemons.sh drain-stop, which first waits for the
+# daemon's runs), in a temporary
 # directory under the repo.
 test-stop-launchd-job:
 	@stage=$$(mktemp -d "$(CURDIR)/.validate.XXXXXX") || { echo "test-stop-launchd-job: could not make a staging directory"; exit 1; }; \
@@ -128,7 +130,8 @@ install-daemon: ## Install + (re)load an agent's daemon: AGENT=patch
 	rm -rf "$$stage" && mkdir -p "$$stage" || exit 1; \
 	cp -R workspaces/$(AGENT) workspaces/shared "$$stage/" || { echo "install-daemon: could not stage the workspace; nothing changed"; exit 1; }; \
 	install -m 0755 scripts/start_daemon.sh scripts/run_on_release.sh "$$stage/" || { echo "install-daemon: could not stage the launchers; nothing changed"; exit 1; }; \
-	scripts/stop_launchd_job.sh "$$domain/$$label" || { echo "install-daemon: $$label did not stop; nothing was swapped or loaded"; exit 1; }; \
+	command -v redis-cli >/dev/null || { echo "install-daemon: no redis-cli on PATH (the stop waits on the daemon's run slots)"; exit 1; }; \
+	AGENCY_RUNTIME_DIR="$(AGENCY_RUNTIME_DIR)" scripts/restart_stale_daemons.sh drain-stop $(AGENT) || { echo "install-daemon: $$label did not stop idle; nothing was swapped or loaded"; exit 1; }; \
 	mv "$$stage/start_daemon.sh" "$$stage/run_on_release.sh" "$(AGENCY_RUNTIME_DIR)/bin/" || exit 1; \
 	for dir in $(AGENT) shared; do \
 		rm -rf "$$stage/old-$$dir"; \

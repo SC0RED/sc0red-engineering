@@ -4,6 +4,9 @@
 #   restart_stale_daemons.sh         restart each daemon on an older release
 #   restart_stale_daemons.sh stop    stop every running daemon, once all are idle
 #   restart_stale_daemons.sh start   start the daemons `stop` stopped
+#   restart_stale_daemons.sh drain-stop <agent>
+#                                    stop one daemon once it is idle, waiting
+#                                    for its runs (make install-daemon)
 #
 # scripts/sync_agency_tools.sh runs `start`, then the restart, at the end of
 # every sync, whether or not it installed a release; it runs `stop` before it
@@ -36,6 +39,24 @@
 # each daemon in state/stopped-daemons from its launchd plist (one still
 # loaded is left alone) and removes the list once all are running, so a
 # daemon left stopped by a sync that died is started by the next.
+#
+# Why a stop must find the daemon idle: launchd allows a gui-domain job at
+# most 60 s between SIGTERM and SIGKILL, whatever its ExitTimeOut says (macOS
+# 26: an ExitTimeOut of 15 is honoured, 120 or 330 is cut to 60). Agency's own
+# drain waits up to 300 s for runs in flight, so a SIGTERM to a daemon with a
+# run is a SIGKILL a minute later, and the run's claude and tools, in process
+# groups of their own, outlive it (Agency#1057). So nothing here stops or
+# restarts a daemon that has a run in flight.
+#
+# `drain-stop <agent>` is install-daemon's stop: it sets the daemon's draining
+# flag (so it takes no new job), waits until every slot is back, polling every
+# DRAIN_POLL_SECS (default 5) for up to DRAIN_STOP_TIMEOUT_SECS (default 3 h
+# 5 min, past the longest stage's runTimeoutSecs), then stops the job
+# (stop_launchd_job.sh). The flag stays for the stopped daemon; the next one's
+# boot clears it. A daemon not running is just unloaded. Exit 1, with its flag
+# removed and the job left running, when the wait times out, Redis cannot be
+# read or the stop fails. A flag it did not set (another stop is draining the
+# daemon) it waits under and leaves.
 #
 # Every restart, stop and start, and every daemon left for later, is logged to
 # stdout (the sync job's log, sync.log). Exit 1 when one failed; the flags this
@@ -74,8 +95,6 @@ if [ "$mode" = start ]; then
   exit $status
 fi
 
-current=$(readlink "$RUNTIME/current" 2>/dev/null) || exit 0
-
 setting() { sed -n "s/^$1=//p" "$2" | tail -1; }
 env_of() { echo "$RUNTIME/workspaces/$1/agent.env"; }
 redis() { local url=$1; shift; "$REDIS_CLI" -u "$url" "$@" 2>&1; }
@@ -85,6 +104,47 @@ lift() {
   undone=$(redis "$(setting REDIS_URL "$(env_of "$1")")" DEL "$(gate_of "$1"):draining") \
     || log "$1: could not remove $(gate_of "$1"):draining ($undone)"
 }
+
+if [ "$mode" = drain-stop ]; then
+  agent=${2:?usage: restart_stale_daemons.sh drain-stop <agent>}
+  label="$LABEL_PREFIX$agent"
+  pid=$("$LAUNCHCTL" print "$domain/$label" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }')
+  # Not running (or not loaded): no run can be in flight.
+  [ -n "$pid" ] || exec "$STOP_JOB" "$domain/$label"
+  env_file=$(env_of "$agent")
+  redis_url=$(setting REDIS_URL "$env_file" 2>/dev/null)
+  permits=$(setting MAX_CONCURRENT_RUNS "$env_file" 2>/dev/null)
+  gate=$(gate_of "$agent")
+  if [ -z "$redis_url" ] || ! [[ "$permits" =~ ^[0-9]+$ ]]; then
+    log "$agent (pid $pid) must stop, but $env_file has no REDIS_URL or MAX_CONCURRENT_RUNS; not stopped"
+    exit 1
+  fi
+  set_flag=$(redis "$redis_url" SET "$gate:draining" 1 NX) || {
+    log "$agent (pid $pid) must stop; cannot reach its Redis ($set_flag); not stopped"
+    exit 1
+  }
+  ours=false
+  [ "$set_flag" = OK ] && ours=true
+  give_up() { [ "$ours" = true ] && lift "$agent"; log "$1; $agent (pid $pid) not stopped"; exit 1; }
+  deadline=$((SECONDS + ${DRAIN_STOP_TIMEOUT_SECS:-11100}))
+  said=""
+  while :; do
+    free=$(redis "$redis_url" LLEN "$gate")
+    [[ "$free" =~ ^[0-9]+$ ]] || give_up "cannot read $agent's free slots ($free)"
+    [ "$free" -ge "$permits" ] && break
+    [ "$SECONDS" -ge "$deadline" ] && give_up "$((permits - free)) run(s) still in flight at the ${DRAIN_STOP_TIMEOUT_SECS:-11100}s limit"
+    if [ "$said" != "$free" ]; then
+      log "$agent (pid $pid) takes no new job; waiting for $((permits - free)) run(s) in flight to finish"
+      said=$free
+    fi
+    sleep "${DRAIN_POLL_SECS:-5}"
+  done
+  "$STOP_JOB" "$domain/$label" || give_up "the stop failed"
+  log "stopped $agent (pid $pid): no run in flight"
+  exit 0
+fi
+
+current=$(readlink "$RUNTIME/current" 2>/dev/null) || exit 0
 
 # Every running daemon (names[i], pids[i]) and the release it is on (wases[i],
 # empty when `current`).
