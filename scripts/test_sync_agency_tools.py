@@ -708,6 +708,8 @@ elif args[:2] == ["kickstart", "-k"]:
 elif args[0] == "bootout":
     state["pids"].pop(label, None)
 elif args[0] == "bootstrap":
+    if state.get("bootstrap_fails"):
+        sys.exit(5)
     state["pids"][label] = 9999
 else:
     sys.exit("fake launchctl: unexpected " + " ".join(args))
@@ -897,6 +899,19 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertIsNone(self.stopped_list())
         done, after = self.run_restart(pid=None, mode=["start"])
         self.assertEqual(self.changes(after), [])
+
+    def test_a_failed_start_is_retried_by_the_next_sync(self):
+        os.makedirs(os.path.join(self.runtime, "state"), exist_ok=True)
+        with open(os.path.join(self.runtime, "state", "stopped-daemons"), "w") as f:
+            f.write("patch\n")
+        done, after = self.run_restart(pid=None, mode=["start"], bootstrap_fails=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("the next sync starts it", done.stdout)
+        self.assertEqual(self.stopped_list(), ["patch"], "forgot the daemon it could not start")
+        done, after = self.run_restart(pid=None, mode=["start"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual([c.split()[0] for c in self.changes(after)], ["bootstrap"])
+        self.assertIsNone(self.stopped_list())
 
     def test_start_leaves_a_loaded_daemon_alone(self):
         os.makedirs(os.path.join(self.runtime, "state"), exist_ok=True)
