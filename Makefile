@@ -76,18 +76,21 @@ sync-tools: ## Run the agency-tools sync job now (after install-sync)
 # half-copied file), then render the launchd job (every 10 minutes and at
 # load) against that copy and (re)load it: the job never depends on this
 # checkout. Rerun after changing any of them. PATH is the directories of the
-# tools below as this shell resolves them: cargo builds Agency, docker and op
-# reach the team database.
-SYNC_TOOLS := gh uv git python3 redis-cli cargo docker op
+# tools below as this shell resolves them, in this order: cargo builds Agency
+# and must be rustup's (the only one that honours rust-toolchain.toml), so its
+# directory comes before /usr/local/bin, where Homebrew's cargo is; docker and
+# op reach the team database. HOME is this shell's (rustup, gh).
+SYNC_TOOLS := cargo gh uv git python3 redis-cli docker op
 install-sync: ## Install the scripts + load the launchd job that runs the sync
 	@for tool in $(SYNC_TOOLS); do command -v $$tool >/dev/null || { echo "install-sync: no $$tool on PATH"; exit 1; }; done; \
+	test -x "$$(dirname "$$(command -v cargo)")/rustup" || { echo "install-sync: $$(command -v cargo) is not rustup's cargo; put ~/.cargo/bin first on PATH"; exit 1; }; \
 	path=$$(for tool in $(SYNC_TOOLS); do dirname "$$(command -v $$tool)"; done | awk '!seen[$$0]++' | paste -sd: -):/usr/bin:/bin; \
 	mkdir -p "$(AGENCY_RUNTIME_DIR)/bin" "$(dir $(SYNC_PLIST))" || exit 1; \
 	install -S -m 0755 scripts/sync_agency_tools.sh scripts/restart_stale_daemons.sh scripts/run_on_release.sh \
 		scripts/team_db.sh scripts/stop_launchd_job.sh "$(AGENCY_RUNTIME_DIR)/bin/" || exit 1; \
 	new="$(SYNC_PLIST).new"; trap 'rm -f "$$new"' EXIT; \
 	sed -e "s|@SCRIPT@|$(AGENCY_RUNTIME_DIR)/bin/sync_agency_tools.sh|g" -e "s|@RUNTIME@|$(AGENCY_RUNTIME_DIR)|g" \
-		-e "s|@PATH@|$$path|g" launchd/$(SYNC_LABEL).plist > "$$new" || exit 1; \
+		-e "s|@PATH@|$$path|g" -e "s|@HOME@|$(HOME)|g" launchd/$(SYNC_LABEL).plist > "$$new" || exit 1; \
 	plutil -lint -s "$$new" || { echo "install-sync: rendered plist is invalid; nothing loaded"; exit 1; }; \
 	mv "$$new" "$(SYNC_PLIST)" || exit 1; \
 	domain="gui/$$(id -u)"; \

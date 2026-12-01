@@ -2,14 +2,16 @@
 # The team database both daemons serve from: one Docker Postgres of its own,
 # never the shared agency-dev-pg. Safe to rerun.
 #
-#   team_db.sh                    provision the database for the release
-#                                 `current` names (steps 1-3)
+#   team_db.sh [<release dir>]    provision the database with that release's
+#                                 agency and agency-tools (steps 1-3; default
+#                                 the release `current` names)
 #   team_db.sh pending <file>     print how many of the migration versions in
 #                                 <file> (a release's agency/migrations) the
 #                                 database has not applied
 #
-# scripts/restart_stale_daemons.sh runs both: when `current` brings
-# migrations, it stops the idle daemons, provisions, then starts them.
+# scripts/sync_agency_tools.sh runs both before it swaps in a release: when
+# the release brings migrations, it stops the idle daemons and provisions with
+# that release, and swaps only once that succeeded.
 #
 #   1. The 1Password item "Agency team daemons" (Engineering vault): the
 #      daemons' shared bearer tokens and run-claim key, and both database
@@ -53,7 +55,8 @@ if [ "${1:-}" = pending ]; then
   exit 0
 fi
 
-[ -x "$RUNTIME/current/agency/agency" ] || fail "no agency in $RUNTIME/current; the sync installs one (make install-sync)"
+release=$(cd "${1:-$RUNTIME/current}" 2>/dev/null && pwd -P) || fail "no release ${1:-$RUNTIME/current}; the sync installs one (make install-sync)"
+[ -x "$release/agency/agency" ] || fail "release $release has no agency/agency; the sync installs one (make install-sync)"
 OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -s "$KEYCHAIN_ITEM" -w 2>/dev/null) \
   || fail "no login-keychain item $KEYCHAIN_ITEM"
 export OP_SERVICE_ACCOUNT_TOKEN
@@ -107,12 +110,11 @@ docker exec "$CONTAINER" pg_isready -U "$ADMIN" -d "$DATABASE" >/dev/null || fai
 AGENCY_MIGRATION_DATABASE_URL=$(field admin_database_url)
 AGENCY_EVENTS_DATABASE_URL=$(field writer_database_url)
 export AGENCY_MIGRATION_DATABASE_URL AGENCY_EVENTS_DATABASE_URL
-# The agency and agency-tools of one release, `current` resolved once by
-# run_on_release.sh, as for a daemon.
-AGENCY_BIN="$RUNTIME/current/agency/agency" \
-  AGENCY_TOOLS_ROOT="$RUNTIME/current/agency-tools" \
-  AGENCY_PYTHON_BINARY="$RUNTIME/current/agency-tools/.venv/bin/python" \
-  AGENCY_CONTRACTS_DIR="$RUNTIME/current/contracts" \
+# The agency and agency-tools of one release, by its real path.
+AGENCY_BIN="$release/agency/agency" \
+  AGENCY_TOOLS_ROOT="$release/agency-tools" \
+  AGENCY_PYTHON_BINARY="$release/agency-tools/.venv/bin/python" \
+  AGENCY_CONTRACTS_DIR="$release/contracts" \
   PSQL="docker exec -i $CONTAINER psql -U $ADMIN -d $DATABASE" \
-  "$RUNTIME/bin/run_on_release.sh" "$RUNTIME/current/agency/scripts/provision_database.sh"
+  "$release/agency/scripts/provision_database.sh"
 echo "team-db: $DATABASE on 127.0.0.1:$HOST_PORT is migrated and provisioned; the daemons serve as $WRITER"

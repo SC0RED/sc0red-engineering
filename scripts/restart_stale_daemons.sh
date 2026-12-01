@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Move each agency daemon onto the release `current` names, never cutting a run.
 #
-#   restart_stale_daemons.sh   (scripts/sync_agency_tools.sh runs it at the end
-#                               of every sync, whether or not it installed one)
+#   restart_stale_daemons.sh         restart each daemon on an older release
+#   restart_stale_daemons.sh stop    stop every running daemon, once all are idle
+#   restart_stale_daemons.sh start   start the daemons `stop` stopped
+#
+# scripts/sync_agency_tools.sh runs `start`, then the restart, at the end of
+# every sync, whether or not it installed a release; it runs `stop` before it
+# swaps in a release whose migrations the team database lacks.
 #
 # A daemon resolves `current` once, at spawn (scripts/run_on_release.sh), so a
 # sync that swaps `current` reaches a running daemon only when it restarts.
@@ -23,21 +28,18 @@
 # A run in flight: the flag is removed and a later sync tries again. A flag
 # this script did not set (the daemon is already stopping) is left alone.
 #
-# Migrations: a daemon verifies its database at boot and never migrates it, so
-# an agency with migrations the team database lacks cannot start until they are
-# applied. When `current`'s agency/migrations names a version the database has
-# not applied (team_db.sh pending), this does what a deploy does on the box:
-# once every running daemon is idle (the drain test above, on all of them at
-# once), it stops them all (stop_launchd_job.sh), provisions the database for
-# `current` (team_db.sh, Agency's own provision_database.sh), and starts them
-# again from their launchd plists. A daemon with a run in flight leaves the
-# migration, and every restart, to a later sync. A failed provisioning still
-# starts the daemons (they refuse to boot until a later sync migrates) and
-# exits 1.
+# `stop` is the box deploy's "stop every service" before a migration: the same
+# drain test on every running daemon at once. All idle: each is stopped
+# (stop_launchd_job.sh), its name first written to state/stopped-daemons, and
+# it exits 0. Any one busy (or unreachable): every flag it set is removed,
+# nothing is stopped, exit 2. A stop that fails: exit 1. `start` bootstraps
+# each daemon in state/stopped-daemons from its launchd plist (one still
+# loaded is left alone) and removes the list once all are running, so a
+# daemon left stopped by a sync that died is started by the next.
 #
-# Every restart, and every daemon left for later, is logged to stdout (the sync
-# job's log, sync.log). Exit 1 when a restart, a stop, the database check or
-# provisioning failed; the flags this set are removed then.
+# Every restart, stop and start, and every daemon left for later, is logged to
+# stdout (the sync job's log, sync.log). Exit 1 when one failed; the flags this
+# set are removed then.
 set -uo pipefail
 
 RUNTIME=${AGENCY_RUNTIME_DIR:-/Volumes/SSD/agency-runtime}
@@ -45,20 +47,44 @@ LAUNCHCTL=${LAUNCHCTL:-launchctl}
 REDIS_CLI=${REDIS_CLI:-redis-cli}
 LABEL_PREFIX=${DAEMON_LABEL_PREFIX:-com.sc0red.agency-}
 LAUNCH_AGENTS=${LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}
-TEAM_DB=${TEAM_DB:-$(dirname "$0")/team_db.sh}
 STOP_JOB=${STOP_JOB:-$(dirname "$0")/stop_launchd_job.sh}
 
 log() { printf '%s restart-daemons: %s\n' "$(date -u +%FT%TZ)" "$*"; }
 
-current=$(readlink "$RUNTIME/current" 2>/dev/null) || exit 0
+mode=${1:-restart}
 domain="gui/$(id -u)"
+stopped_list="$RUNTIME/state/stopped-daemons"
 status=0
+
+loaded() { "$LAUNCHCTL" print "$domain/$LABEL_PREFIX$1" >/dev/null 2>&1; }
+
+if [ "$mode" = start ]; then
+  [ -f "$stopped_list" ] || exit 0
+  for agent in $(sort -u "$stopped_list"); do
+    label="$LABEL_PREFIX$agent"
+    loaded "$agent" && continue
+    if "$LAUNCHCTL" bootstrap "$domain" "$LAUNCH_AGENTS/$label.plist"; then
+      log "started $agent ($label) on $(readlink "$RUNTIME/current")"
+    else
+      log "launchctl bootstrap $domain $LAUNCH_AGENTS/$label.plist failed; $agent is not running, the next sync starts it"
+      status=1
+    fi
+  done
+  [ "$status" = 0 ] && rm -f "$stopped_list"
+  exit $status
+fi
+
+current=$(readlink "$RUNTIME/current" 2>/dev/null) || exit 0
 
 setting() { sed -n "s/^$1=//p" "$2" | tail -1; }
 env_of() { echo "$RUNTIME/workspaces/$1/agent.env"; }
 redis() { local url=$1; shift; "$REDIS_CLI" -u "$url" "$@" 2>&1; }
 gate_of() { echo "agency:concurrency:$1"; }
-lift() { local undone; undone=$(redis "$(setting REDIS_URL "$(env_of "$1")")" DEL "$(gate_of "$1"):draining") || log "$1: could not remove $(gate_of "$1"):draining ($undone)"; }
+lift() {
+  local undone
+  undone=$(redis "$(setting REDIS_URL "$(env_of "$1")")" DEL "$(gate_of "$1"):draining") \
+    || log "$1: could not remove $(gate_of "$1"):draining ($undone)"
+}
 
 # Every running daemon (names[i], pids[i]) and the release it is on (wases[i],
 # empty when `current`).
@@ -83,8 +109,8 @@ for env_file in "$RUNTIME"/workspaces/*/agent.env; do
 done
 
 # Set the daemon's draining flag, then count its free slots. 0: flagged, every
-# slot free. 1: left alone (busy, already draining, Redis unreachable; the flag
-# is not left set), logged with $2, why it was wanted.
+# slot free. 1: left alone (busy, already draining, Redis unreachable), no flag
+# of ours left set, logged with $2, why it was wanted.
 drain() {
   local agent=$1 why=$2 env_file redis_url permits gate set_flag free
   env_file=$(env_of "$agent")
@@ -115,69 +141,40 @@ drain() {
   return 1
 }
 
-versions="$RUNTIME/$current/agency/migrations"
-if [ ! -f "$versions" ]; then
-  log "$current has no agency/migrations, so the team database cannot be checked; no daemon restarted"
-  exit 1
-fi
-pending=$("$TEAM_DB" pending "$versions" 2>&1)
-if ! [[ "$pending" =~ ^[0-9]+$ ]]; then
-  log "cannot check the team database against $current ($pending); no daemon restarted"
-  exit 1
-fi
-
-if [ "$pending" -eq 0 ]; then
+if [ "$mode" = stop ]; then
+  drained=()
   for i in "${!names[@]}"; do
-    agent=${names[$i]} pid=${pids[$i]} was=${wases[$i]}
-    [ -n "$was" ] || continue
-    drain "$agent" "(pid $pid) is on $was, not $current" || continue
-    label="$LABEL_PREFIX$agent"
-    if "$LAUNCHCTL" kickstart -k "$domain/$label"; then
-      log "restarted $agent ($label, pid $pid) from $was onto $current: no run in flight"
+    if drain "${names[$i]}" "(pid ${pids[$i]}) must stop for a migration"; then
+      drained+=("${names[$i]}")
     else
-      lift "$agent"
-      log "$agent (pid $pid) is on $was, not $current; launchctl kickstart -k $domain/$label failed"
+      for agent in ${drained[@]+"${drained[@]}"}; do lift "$agent"; done
+      [ "$status" = 0 ] && exit 2
+      exit $status
+    fi
+  done
+  mkdir -p "$(dirname "$stopped_list")"
+  for agent in ${drained[@]+"${drained[@]}"}; do
+    echo "$agent" >> "$stopped_list"
+    if "$STOP_JOB" "$domain/$LABEL_PREFIX$agent"; then
+      log "stopped $agent for a migration"
+    else
+      log "$agent did not stop"
       status=1
     fi
   done
   exit $status
 fi
 
-# Migrations pending: every running daemon idle, or nothing changes.
-why="must stop for $current's $pending migration(s) the team database lacks"
-drained=()
 for i in "${!names[@]}"; do
-  if drain "${names[$i]}" "(pid ${pids[$i]}) $why"; then
-    drained+=("${names[$i]}")
-  else
-    for agent in ${drained[@]+"${drained[@]}"}; do lift "$agent"; done
-    log "the team database is not migrated for $current; migrate on a later sync"
-    exit $status
-  fi
-done
-
-stopped=()
-for agent in ${drained[@]+"${drained[@]}"}; do
-  if "$STOP_JOB" "$domain/$LABEL_PREFIX$agent"; then
-    stopped+=("$agent")
+  agent=${names[$i]} pid=${pids[$i]} was=${wases[$i]}
+  [ -n "$was" ] || continue
+  drain "$agent" "(pid $pid) is on $was, not $current" || continue
+  label="$LABEL_PREFIX$agent"
+  if "$LAUNCHCTL" kickstart -k "$domain/$label"; then
+    log "restarted $agent ($label, pid $pid) from $was onto $current: no run in flight"
   else
     lift "$agent"
-    log "$agent did not stop; it is not started again by this sync"
-    status=1
-  fi
-done
-if "$TEAM_DB"; then
-  log "migrated and provisioned the team database for $current"
-else
-  log "provisioning the team database for $current failed; the daemons start, and refuse to boot until a later sync migrates"
-  status=1
-fi
-for agent in ${stopped[@]+"${stopped[@]}"}; do
-  label="$LABEL_PREFIX$agent"
-  if "$LAUNCHCTL" bootstrap "$domain" "$LAUNCH_AGENTS/$label.plist"; then
-    log "started $agent ($label) on $current"
-  else
-    log "launchctl bootstrap $domain $LAUNCH_AGENTS/$label.plist failed; $agent is not running"
+    log "$agent (pid $pid) is on $was, not $current; launchctl kickstart -k $domain/$label failed"
     status=1
   fi
 done

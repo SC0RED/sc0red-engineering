@@ -5,7 +5,11 @@
 #
 #   Run by launchd only (com.sc0red.agency-tools-sync: every 10 minutes and at
 #   load). `make sync-tools` kickstarts that job. launchd never starts a job
-#   while its previous run is alive, so two syncs never overlap.
+#   while its previous run is alive, and a sync also holds state/sync.lock (a
+#   symlink naming its pid, made atomically) for its whole run: a second sync,
+#   however it was started, logs the holder and exits 0 while an Agency build
+#   (minutes long) is in progress. A lock whose pid is no longer a sync is
+#   taken over.
 #
 # That run's agency-binary artifact carries build.info (sha: the Agency commit
 # the box runs; at_sha: the agency-tools commit it installed) and contracts.tar
@@ -39,8 +43,17 @@
 # A daemon never reads `current` after it starts: scripts/run_on_release.sh
 # resolves it once, at spawn, to the real release path. So every sync ends by
 # running scripts/restart_stale_daemons.sh, which restarts each daemon on an
-# older release once it has no run in flight, and first migrates the team
-# database when `current`'s agency brings migrations it lacks.
+# older release once it has no run in flight.
+#
+# Migrations: a daemon verifies its database at boot and never migrates it.
+# Before swapping in a release whose agency/migrations names a version the
+# team database lacks (team_db.sh pending), the sync does what a deploy does on
+# the box: it stops every daemon once all are idle (restart_stale_daemons.sh
+# stop), provisions the database with the new release (team_db.sh <release>),
+# and only then swaps; the stopped daemons start on the new `current` when the
+# sync ends (restart_stale_daemons.sh start). A run in flight leaves `current`
+# as it was, and the next sync tries again. A failed provisioning exits 1 with
+# `current` as it was, and the daemons start again on it.
 #
 # Nothing here is copied by hand: the tools are a git worktree at the exact
 # sha, the Python env is `uv sync --frozen` from its uv.lock (non-editable, so
@@ -66,6 +79,7 @@ AGENCY_SCRIPTS="agency_mcp_server.py provision_database.sh lifecycle_provision.s
 TARGET_CAP_MB=${AGENCY_TARGET_CAP_MB:-10240}
 KEEP_DAYS=7
 RESTART_DAEMONS=${RESTART_DAEMONS:-$(dirname "$0")/restart_stale_daemons.sh}
+TEAM_DB=${TEAM_DB:-$(dirname "$0")/team_db.sh}
 GH=${GH:-gh}
 UV=${UV:-uv}
 CARGO=${CARGO:-cargo}
@@ -81,7 +95,40 @@ agency_src="$RUNTIME/agency-src"
 agency_target="$RUNTIME/agency-target"
 mkdir -p "$releases" "$RUNTIME/state"
 
-# A build left by a run that died. Only one sync runs at a time, so any
+# One sync at a time: the lock is a symlink to the holder's pid, which `ln -s`
+# creates or refuses atomically.
+lock="$RUNTIME/state/sync.lock"
+syncing() { ps -o command= -p "$1" 2>/dev/null | grep -q sync_agency_tools; }
+if ! ln -s "$$" "$lock" 2>/dev/null; then
+  holder=$(readlink "$lock" 2>/dev/null || true)
+  if [ -n "$holder" ] && syncing "$holder"; then
+    log "sync $holder is still running (an Agency build takes minutes); this one exits"
+    exit 0
+  fi
+  log "taking over the lock of sync ${holder:-?}, which is no longer running"
+  rm -f "$lock"
+  ln -s "$$" "$lock" 2>/dev/null || { log "another sync took the lock first; this one exits"; exit 0; }
+fi
+
+work=""
+
+# However this sync ends (installed, already installed, or refused with
+# `current` unchanged): start any daemon stopped for a migration, on whatever
+# `current` now is, then move each daemon still on an older release onto
+# `current` once it has no run in flight. A busy daemon is retried by the next
+# sync, so it never stays behind. A failed start or restart makes the sync
+# exit 1. The lock goes last.
+finish() {
+  local status=$?
+  [ -n "$work" ] && rm -rf "$work"
+  "$RESTART_DAEMONS" start || status=1
+  "$RESTART_DAEMONS" || status=1
+  rm -f "$lock"
+  exit "$status"
+}
+trap finish EXIT
+
+# A build left by a run that died. Only the lock holder gets here, so any
 # .build.* here is abandoned.
 for stale in "$releases"/.build.*; do
   [ -e "$stale" ] || continue
@@ -91,18 +138,6 @@ done
 [ -d "$bare" ] && git -C "$bare" worktree prune
 
 work=$(mktemp -d "$releases/.build.XXXXXX")
-
-# However this sync ends (installed, already installed, or refused with
-# `current` unchanged), move each daemon still on an older release onto
-# `current` once it has no run in flight. A busy daemon is retried by the next
-# sync, so it never stays behind. A failed restart makes the sync exit 1.
-finish() {
-  local status=$?
-  rm -rf "$work"
-  "$RESTART_DAEMONS" || status=1
-  exit "$status"
-}
-trap finish EXIT
 
 complete() { [ -f "$1/.complete" ]; }
 
@@ -162,7 +197,7 @@ git_() { git -c core.hooksPath=/dev/null -c credential.helper= -c "credential.he
 # worktree and cargo's cache are kept between builds, so a build recompiles
 # only what changed; the cache is deleted once it outgrows TARGET_CAP_MB.
 build_agency() {
-  local dest=$1 script size_mb
+  local dest=$1 script size_mb cargo_path
   [ -d "$agency_bare" ] || git_ clone --quiet --bare "$AGENCY_REMOTE" "$agency_bare" || die "cannot clone $AGENCY_REMOTE"
   git_ -C "$agency_bare" fetch --quiet origin "$agency_sha" || die "cannot fetch Agency $agency_sha"
   if [ ! -e "$agency_src/.git" ]; then
@@ -172,6 +207,11 @@ build_agency() {
   fi
   git -C "$agency_src" checkout --quiet --force --detach "$agency_sha" && git -C "$agency_src" clean -qffdx \
     || die "cannot check out Agency $agency_sha"
+  # Only rustup's cargo honours Agency's rust-toolchain.toml; another cargo
+  # earlier on PATH (Homebrew's, in /usr/local/bin) builds with whatever it is.
+  cargo_path=$(command -v "$CARGO") || die "no $CARGO on PATH"
+  [ -x "$(dirname "$cargo_path")/rustup" ] \
+    || die "$cargo_path is not rustup's cargo, so Agency's rust-toolchain.toml would be ignored"
   (cd "$agency_src" && CARGO_TARGET_DIR="$agency_target" "$CARGO" build --quiet --release --locked --bin agency) \
     || die "cargo build failed for Agency $agency_sha"
   mkdir -p "$dest/scripts"
@@ -244,6 +284,25 @@ mark_in_use() {
   done
   return 0
 }
+
+# The team database is migrated for the release before it goes live, with
+# every daemon stopped, as a deploy does on the box.
+if [ "$current_rel" != "releases/$name" ]; then
+  pending=$("$TEAM_DB" pending "$release/agency/migrations" 2>&1) || true
+  [[ "$pending" =~ ^[0-9]+$ ]] || die "cannot check the team database against release $name's migrations ($pending)"
+  if [ "$pending" -gt 0 ]; then
+    log "release $name brings $pending migration(s) the team database lacks; stopping the daemons to migrate"
+    stopped=0
+    "$RESTART_DAEMONS" stop || stopped=$?
+    if [ "$stopped" = 2 ]; then
+      log "a daemon has a run in flight; current left as it was until every daemon is idle (a later sync)"
+      exit 0
+    fi
+    [ "$stopped" = 0 ] || die "the daemons did not all stop for the migration"
+    "$TEAM_DB" "$release" || die "provisioning the team database for release $name failed (the daemons start again on ${current_rel:-nothing})"
+    log "migrated and provisioned the team database for release $name"
+  fi
+fi
 
 # Swap: previous is written first, then one rename of a symlink, so a reader
 # sees the old release or the new, and the old current is protected before

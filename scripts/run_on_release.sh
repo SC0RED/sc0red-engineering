@@ -16,9 +16,6 @@
 # has no run in flight (scripts/restart_stale_daemons.sh), by the release this
 # records in state/daemons/<agent>.
 #
-# team_db.sh runs Agency's provisioning through this too, with no
-# AGENCY_WORKSPACE_DIR: it is not a daemon, so nothing is recorded.
-#
 # Releases are immutable and kept while current or previous, and for 7 days
 # after they were last either (scripts/sync_agency_tools.sh), so restart a
 # daemon within a week of its release leaving current and previous.
@@ -63,12 +60,11 @@ done
 # Record the release this daemon runs, under its pid (exec keeps this shell's),
 # for scripts/restart_stale_daemons.sh. The agent is the workspace directory's
 # name, as Agency derives its agent id.
-if [ -n "${AGENCY_WORKSPACE_DIR:-}" ]; then
-  agent=$(basename "$AGENCY_WORKSPACE_DIR")
-  records="$RUNTIME/state/daemons"
-  mkdir -p "$records" || fail "cannot create $records"
-  printf 'pid=%s\nrelease=%s\n' "$$" "$link" > "$records/.$agent.$$" \
-    && mv "$records/.$agent.$$" "$records/$agent" || fail "cannot record $agent's release in $records"
-fi
+[ -n "${AGENCY_WORKSPACE_DIR:-}" ] || fail "AGENCY_WORKSPACE_DIR is not set (agent.env)"
+agent=$(basename "$AGENCY_WORKSPACE_DIR")
+records="$RUNTIME/state/daemons"
+mkdir -p "$records" || fail "cannot create $records"
+printf 'pid=%s\nrelease=%s\n' "$$" "$link" > "$records/.$agent.$$" \
+  && mv "$records/.$agent.$$" "$records/$agent" || fail "cannot record $agent's release in $records"
 
 exec "${command[@]}"
