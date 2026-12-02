@@ -26,13 +26,14 @@
 #                              once it outgrows AGENCY_TARGET_CAP_MB
 #   releases/<agency_sha12>-<at_sha12>/agency-tools/   detached worktree + .venv
 #   releases/<...>/agency/     agency (release build), the Agency scripts that
-#                              go with it, build.info, and migrations (the
-#                              version of every migration the binary applies)
+#                              go with it, and build.info
 #   releases/<...>/contracts/  the run's contracts
 #   releases/<...>/.complete   written last; a release with it is never changed
 #   current -> releases/<...>  swapped atomically once the release is verified
-#   state/                     run id installed, previous release, and
-#                              in-use/<name>: when each release was last in use
+#   state/                     run id installed, previous release,
+#                              in-use/<name>: when each release was last in use,
+#                              and provisioned: the migration manifest of the
+#                              team database's last finished provisioning
 #
 # Releases are immutable. Each is built in releases/.build.*, marked complete,
 # then renamed into place, so a release under releases/<name> is always whole
@@ -46,14 +47,18 @@
 # older release once it has no run in flight.
 #
 # Migrations: a daemon verifies its database at boot and never migrates it.
-# Before swapping in a release whose agency/migrations names a version the
-# team database lacks (team_db.sh pending), the sync does what a deploy does on
-# the box: it stops every daemon once all are idle (restart_stale_daemons.sh
-# stop), provisions the database with the new release (team_db.sh <release>),
-# and only then swaps; the stopped daemons start on the new `current` when the
-# sync ends (restart_stale_daemons.sh start). A run in flight leaves `current`
-# as it was, and the next sync tries again. A failed provisioning exits 1 with
-# `current` as it was, and the daemons start again on it.
+# Before swapping in a release whose migration manifest (its agency's
+# `migration-manifest`) is not state/provisioned, the manifest of the last
+# provisioning that finished, the sync does what a deploy does on the box: it
+# stops every daemon once all are idle (restart_stale_daemons.sh stop),
+# provisions the database with the new release (team_db.sh <release>), records
+# its manifest, and only then swaps; the stopped daemons start on the new
+# `current` when the sync ends (restart_stale_daemons.sh start). A fresh
+# install has no record, so its first release provisions the database. A run
+# in flight leaves `current` as it was, and the next sync tries again. A failed
+# provisioning, even one that failed after migrating, records nothing and exits
+# 1 with `current` as it was; the daemons start again on it, and the next sync
+# provisions again.
 #
 # Nothing here is copied by hand: the tools are a git worktree at the exact
 # sha, the Python env is `uv sync --frozen` from its uv.lock (non-editable, so
@@ -195,7 +200,7 @@ previous_rel=$(cat "$RUNTIME/state/previous" 2>/dev/null || true)
 git_() { git -c core.hooksPath=/dev/null -c credential.helper= -c "credential.helper=!$GH auth git-credential" "$@"; }
 
 # Agency at the run's sha, built for this Mac, into $1: the binary, its
-# scripts, build.info and the migration versions it applies. The source
+# scripts and build.info. The source
 # worktree and cargo's cache are kept between builds, so a build recompiles
 # only what changed; the cache is deleted once it outgrows TARGET_CAP_MB.
 build_agency() {
@@ -222,9 +227,6 @@ build_agency() {
     install -m 0644 "$agency_src/scripts/$script" "$dest/scripts/" || die "Agency $agency_sha has no scripts/$script"
   done
   chmod 0755 "$dest/scripts/provision_database.sh"
-  # sqlx's version is a migration file's leading number.
-  find "$agency_src/migrations" -maxdepth 1 -name '*.sql' ! -name '*.down.sql' -exec basename {} \; \
-    | sed -n 's/^0*\([0-9][0-9]*\)_.*/\1/p' | sort -n > "$dest/migrations"
   printf 'sha=%s\n' "$agency_sha" > "$dest/build.info"
   size_mb=$(( $(du -sk "$agency_target" | cut -f1) / 1024 ))
   if [ "$size_mb" -gt "$TARGET_CAP_MB" ]; then
@@ -271,7 +273,7 @@ head=$(git -C "$release/agency-tools" rev-parse HEAD 2>/dev/null || true)
 [ "$head" = "$at_sha" ] || die "release $name is at '$head', not $at_sha"
 verify "$release" || die "release $name cannot import one of: $VERIFY_MODULES"
 [ "$(cat "$release/agency/build.info" 2>/dev/null)" = "sha=$agency_sha" ] && [ -x "$release/agency/agency" ] \
-  && [ -f "$release/agency/migrations" ] || die "release $name has no agency built from $agency_sha"
+  || die "release $name has no agency built from $agency_sha"
 
 # A release's retention runs from the last time it was in use (current or
 # previous), not from its build: a daemon started on an old build keeps it for
@@ -287,13 +289,13 @@ mark_in_use() {
   return 0
 }
 
-# The team database is migrated for the release before it goes live, with
-# every daemon stopped, as a deploy does on the box.
+# The team database is provisioned for the release before it goes live, with
+# every daemon stopped, as a deploy does on the box, unless the last
+# provisioning that finished was for the same migrations.
 if [ "$current_rel" != "releases/$name" ]; then
-  pending=$("$TEAM_DB" pending "$release/agency/migrations" 2>&1) || true
-  [[ "$pending" =~ ^[0-9]+$ ]] || die "cannot check the team database against release $name's migrations ($pending)"
-  if [ "$pending" -gt 0 ]; then
-    log "release $name brings $pending migration(s) the team database lacks; stopping the daemons to migrate"
+  manifest=$("$release/agency/agency" migration-manifest) || die "release $name's agency cannot print its migration manifest"
+  if [ "$manifest" != "$(cat "$RUNTIME/state/provisioned" 2>/dev/null)" ]; then
+    log "the team database is not provisioned for release $name's migrations; stopping the daemons to provision it"
     stopped=0
     "$RESTART_DAEMONS" stop || stopped=$?
     if [ "$stopped" = 2 ]; then
@@ -302,6 +304,9 @@ if [ "$current_rel" != "releases/$name" ]; then
     fi
     [ "$stopped" = 0 ] || die "the daemons did not all stop for the migration"
     "$TEAM_DB" "$release" || die "provisioning the team database for release $name failed (the daemons start again on ${current_rel:-nothing})"
+    mkdir -p "$RUNTIME/state"
+    printf '%s\n' "$manifest" > "$RUNTIME/state/provisioned.new"
+    mv "$RUNTIME/state/provisioned.new" "$RUNTIME/state/provisioned"
     log "migrated and provisioned the team database for release $name"
   fi
 fi
