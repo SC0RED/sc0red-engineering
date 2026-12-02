@@ -60,8 +60,9 @@
 # boot clears it. A daemon not running is just unloaded (or started). Exit 1,
 # with its flag removed and the job left running, when the wait times out,
 # Redis cannot be read or answers anything but OK or nil to the flag, the stop
-# fails, or this script is interrupted. A flag it did not set (another stop is draining the
-# daemon) it waits under and leaves.
+# fails, or this script is interrupted. A flag already set means another stop
+# owns the daemon: this one exits 1 and changes nothing, since only the flag's
+# owner keeps admission closed from its last slot count through its action.
 #
 # Every restart, stop and start, and every daemon left for later, is logged to
 # stdout (the sync job's log, sync.log). Exit 1 when one failed; the flags this
@@ -165,12 +166,16 @@ if [ "$mode" = drain-stop ] || [ "$mode" = drain-restart ]; then
   limits "$agent" "$why" || exit 1
   flagged=0
   raise_flag "$agent" "$why" || flagged=$?
-  [ "$flagged" = 1 ] && exit 1
-  # A flag this set is removed whenever the daemon is left running: a timeout,
-  # a failure, or this script interrupted mid-wait. Another stop's is left.
+  if [ "$flagged" = 2 ]; then
+    log "$agent $why, but another stop is draining it; not ${verb/stop/stopp}ed"
+    exit 1
+  fi
+  [ "$flagged" = 0 ] || exit 1
+  # The flag this set is removed whenever the daemon is left running: a
+  # timeout, a failure, or this script interrupted mid-wait.
   give_up() {
     trap - INT TERM HUP
-    [ "$flagged" = 0 ] && lift "$agent"
+    lift "$agent"
     log "$1; $agent (pid $pid) not ${verb/stop/stopp}ed"
     exit 1
   }

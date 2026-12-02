@@ -961,11 +961,15 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left the daemon refusing work")
         self.assertIn("1 run(s) still in flight", done.stdout)
 
-    def test_drain_stop_under_another_stops_flag_leaves_that_flag(self):
-        self.env.update(DRAIN_POLL_SECS="0", DRAIN_STOP_TIMEOUT_SECS="0")
-        done, after = self.drain_stop(free=1, redis={f"{self.GATE}:draining": "1"})
-        self.assertEqual(done.returncode, 1)
+    def test_drain_stop_under_another_stops_flag_changes_nothing(self):
+        # Only the flag's owner may act: the owner can time out and lift it,
+        # reopening admission between a waiter's last slot count and its stop.
+        done, after = self.drain_stop(free=2, redis={f"{self.GATE}:draining": "1"})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [], "acted under another stop's flag")
         self.assertIn(f"{self.GATE}:draining", after["redis"], "removed a flag it did not set")
+        self.assertIn("another stop is draining it", done.stdout)
+        self.assertNotIn("waiting", done.stdout)
 
     def test_drain_stop_with_unreachable_redis_stops_nothing(self):
         done, after = self.drain_stop(redis_down=True)
