@@ -5,13 +5,10 @@
 #   team_db.sh [<release dir>]    provision the database with that release's
 #                                 agency and agency-tools (steps 1-3; default
 #                                 the release `current` names)
-#   team_db.sh pending <file>     print how many of the migration versions in
-#                                 <file> (a release's agency/migrations) the
-#                                 database has not applied
 #
-# scripts/sync_agency_tools.sh runs both before it swaps in a release: when
-# the release brings migrations, it stops the idle daemons and provisions with
-# that release, and swaps only once that succeeded.
+# scripts/sync_agency_tools.sh runs it before it swaps in a release whose
+# migrations the database was not last provisioned for: it stops the idle
+# daemons, provisions with that release, and swaps only once that succeeded.
 #
 #   1. The 1Password item "Agency team daemons" (Engineering vault): the
 #      daemons' shared bearer tokens and run-claim key, and both database
@@ -44,16 +41,6 @@ ADMIN=agency_team_admin
 WRITER=agency_team_writer
 
 fail() { printf 'team-db: %s\n' "$*" >&2; exit 1; }
-
-if [ "${1:-}" = pending ]; then
-  versions=${2:?usage: team_db.sh pending <migrations file>}
-  [ -f "$versions" ] || fail "no migrations file $versions"
-  applied=$(docker exec "$CONTAINER" psql -X -q -tA -U "$ADMIN" -d "$DATABASE" \
-    -c 'select version from _sqlx_migrations where success' 2>&1) \
-    || fail "cannot read $DATABASE's applied migrations from $CONTAINER: $applied"
-  comm -23 <(sort -u "$versions") <(printf '%s\n' "$applied" | sort -u) | grep -c . || true
-  exit 0
-fi
 
 release=$(cd "${1:-$RUNTIME/current}" 2>/dev/null && pwd -P) || fail "no release ${1:-$RUNTIME/current}; the sync installs one (make install-sync)"
 [ -x "$release/agency/agency" ] || fail "release $release has no agency/agency; the sync installs one (make install-sync)"

@@ -264,6 +264,9 @@ if [ "$mode" = stop ]; then
     if "$STOP_JOB" "$domain/$LABEL_PREFIX$agent"; then
       log "stopped $agent for a migration"
     else
+      # Still running: lift the flag this set, or it takes no job until it
+      # next restarts.
+      lift "$agent"
       log "$agent did not stop"
       status=1
     fi

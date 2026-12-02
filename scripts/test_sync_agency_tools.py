@@ -68,8 +68,11 @@ assert sys.argv[1:] == ["build", "--quiet", "--release", "--locked", "--bin", "a
 open(os.environ["FAKE_GH_STATE"] + ".cargo", "a").write(os.getcwd() + "\\n")
 release = os.path.join(os.environ["CARGO_TARGET_DIR"], "release")
 os.makedirs(release, exist_ok=True)
+# Like Agency's `migration-manifest`, the agency prints the migrations built into it.
+manifest = " ".join(sorted(os.listdir("migrations")))
 with open(os.path.join(release, "agency"), "w") as f:
-    f.write("#!/bin/sh\\necho agency " + open("VERSION").read().strip() + "\\n")
+    f.write('#!/bin/sh\\n[ "$1" = migration-manifest ] && { echo "' + manifest + '"; exit "${FAKE_MANIFEST_STATUS:-0}"; }\\n'
+            "echo agency " + open("VERSION").read().strip() + "\\n")
 os.chmod(os.path.join(release, "agency"), 0o755)
 with open(os.path.join(release, "deps.rlib"), "wb") as f:
     f.write(b"x" * 2 * 1024 * 1024)
@@ -139,11 +142,6 @@ class SyncTest(unittest.TestCase):
         self.team_db = os.path.join(bin_dir, "team-db")
         with open(self.team_db, "w") as f:
             f.write('#!/usr/bin/env bash\n'
-                    'if [ "$1" = pending ]; then\n'
-                    '  [ -f "$2" ] || { echo "no migrations file $2"; exit 1; }\n'
-                    '  [ -z "${FAKE_DB_DOWN:-}" ] || { echo "team-db: cannot read agency_team"; exit 1; }\n'
-                    '  echo "${FAKE_PENDING:-0}"; exit 0\n'
-                    'fi\n'
                     'echo "provision $1" >> "$FAKE_RESTARTS"\n'
                     'exit "${FAKE_PROVISION_STATUS:-0}"\n')
         os.chmod(self.team_db, 0o755)
@@ -265,7 +263,9 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(read(os.path.join(agency, "scripts", script)), f"{script} c")
         self.assertTrue(os.access(os.path.join(agency, "scripts", "provision_database.sh"), os.X_OK))
         self.assertEqual(read(os.path.join(agency, "build.info")), f"sha={self.ag['c']}\n")
-        self.assertEqual(read(os.path.join(agency, "migrations")), "1\n2\n")
+        manifest = subprocess.run([os.path.join(agency, "agency"), "migration-manifest"], capture_output=True, text=True).stdout
+        self.assertEqual(manifest, "0001_a.sql 0002_c.sql\n")
+        self.assertEqual(read(os.path.join(self.runtime, "state", "provisioned")), manifest)
         self.assertIn(f"built Agency {self.ag['c']} for this Mac", done.stdout)
         # One source worktree and one build cache, kept for the next build.
         self.assertEqual(self.cargo_dirs(), [os.path.join(self.runtime, "agency-src")])
@@ -280,7 +280,8 @@ class SyncTest(unittest.TestCase):
         out = subprocess.run([os.path.join(self.runtime, "current", "agency", "agency")],
                              capture_output=True, text=True).stdout
         self.assertEqual(out, "agency e\n")
-        self.assertEqual(read(os.path.join(self.runtime, "current", "agency", "migrations")), "1\n2\n3\n4\n")
+        self.assertEqual(read(os.path.join(self.runtime, "state", "provisioned")),
+                         "0001_a.sql 0002_c.sql 0003_d.sql 0004_e.sql\n")
         # The release before keeps its own agency.
         old = os.path.join(self.releases, self.name(self.sha1, "a"), "agency", "agency")
         self.assertEqual(subprocess.run([old], capture_output=True, text=True).stdout, "agency a\n")
@@ -534,8 +535,11 @@ class SyncTest(unittest.TestCase):
         self.artifact(101, self.sha1)
         self.synced(101)
         new = "releases/" + self.name(self.sha1, "a")
-        # Any daemon stopped for a migration starts first, then the stale ones restart.
-        self.assertEqual(self.calls(), [f"start {new}", f"restart {new}"], "ran before the swap, or not at all")
+        # A fresh install provisions the database first; any daemon stopped for
+        # it starts next, then the stale ones restart.
+        release = os.path.join(self.releases, self.name(self.sha1, "a"))
+        self.assertEqual(self.calls(), ["stop ", f"provision {release}", f"start {new}", f"restart {new}"],
+                         "ran before the swap, or not at all")
         self.synced(101)  # already installed: a daemon busy last time is retried
         self.artifact(102, self.sha2, tamper=True)
         self.assertEqual(self.sync(102).returncode, 1)  # refused: current unchanged
@@ -585,46 +589,64 @@ class SyncTest(unittest.TestCase):
         self.synced(101)
         old, new = "releases/" + self.name(self.sha1, "a"), "releases/" + self.name(self.sha2, "c")
         before = len(self.calls())
-        done = self.synced(102, FAKE_PENDING="1")
+        done = self.synced(102)
         release = os.path.join(self.releases, self.name(self.sha2, "c"))
         self.assertEqual(self.calls()[before:], [f"stop {old}", f"provision {release}", f"start {new}", f"restart {new}"])
         self.assertIn("migrated and provisioned the team database", done.stdout)
         self.assertEqual(self.current(), new)
 
-    def test_no_migrations_stop_nothing(self):
+    def test_the_same_migrations_stop_nothing(self):
         self.artifact(101, self.sha1)
+        self.artifact(102, self.sha2)
         self.synced(101)
-        self.assertFalse([c for c in self.calls() if c.startswith(("stop", "provision"))])
+        before = len(self.calls())
+        self.synced(102)
+        self.assertEqual(self.current(), "releases/" + self.name(self.sha2, "a"))
+        self.assertFalse([c for c in self.calls()[before:] if c.startswith(("stop", "provision"))])
 
     def test_a_busy_daemon_leaves_current_until_a_later_sync(self):
         self.artifact(101, self.sha1)
         self.artifact(102, self.sha2, agency_sha=self.ag["c"])
         self.synced(101)
         old = "releases/" + self.name(self.sha1, "a")
-        done = self.synced(102, FAKE_PENDING="1", FAKE_STOP_STATUS="2")
+        before = len(self.calls())
+        done = self.synced(102, FAKE_STOP_STATUS="2")
         self.assertIn("a daemon has a run in flight; current left as it was", done.stdout)
         self.assertEqual(self.current(), old)
-        self.assertFalse([c for c in self.calls() if c.startswith("provision")])
+        self.assertFalse([c for c in self.calls()[before:] if c.startswith("provision")])
         self.assertEqual(read(os.path.join(self.runtime, "state", "run-id")).strip(), "101")
         # The next sync, with the daemons idle, installs it from the built release.
-        done = self.synced(102, FAKE_PENDING="1")
+        done = self.synced(102)
         self.assertIn(f"reusing release {self.name(self.sha2, 'c')}", done.stdout)
         self.assertEqual(self.current(), "releases/" + self.name(self.sha2, "c"))
 
     def test_a_failed_migration_keeps_current_and_restarts_the_daemons_on_it(self):
         self.refused({"at_sha": self.sha2, "agency_sha": self.ag["c"]},
-                     "provisioning the team database for release", FAKE_PENDING="1", FAKE_PROVISION_STATUS="1")
+                     "provisioning the team database for release", FAKE_PROVISION_STATUS="1")
         old = "releases/" + self.name(self.sha1, "a")
         self.assertEqual(self.calls()[-2:], [f"start {old}", f"restart {old}"])
 
     def test_daemons_that_do_not_stop_keep_current(self):
         self.refused({"at_sha": self.sha2, "agency_sha": self.ag["c"]},
-                     "the daemons did not all stop for the migration", FAKE_PENDING="1", FAKE_STOP_STATUS="1")
-        self.assertFalse([c for c in self.calls() if c.startswith("provision")])
+                     "the daemons did not all stop for the migration", FAKE_STOP_STATUS="1")
+        release = os.path.join(self.releases, self.name(self.sha2, "c"))
+        self.assertNotIn(f"provision {release}", self.calls())
 
-    def test_an_unreadable_team_database_keeps_current(self):
+    def test_a_failed_provisioning_is_provisioned_again_by_the_next_sync(self):
+        # Agency's provisioning commits migrations before its grants and checks:
+        # a failure after them leaves no migration pending, so only a finished
+        # provisioning is recorded, and the next sync provisions again.
         self.refused({"at_sha": self.sha2, "agency_sha": self.ag["c"]},
-                     "cannot check the team database", FAKE_DB_DOWN="1")
+                     "provisioning the team database for release", FAKE_PROVISION_STATUS="1")
+        release = os.path.join(self.releases, self.name(self.sha2, "c"))
+        before = len(self.calls())
+        self.synced(102)
+        self.assertIn(f"provision {release}", self.calls()[before:])
+        self.assertEqual(self.current(), "releases/" + self.name(self.sha2, "c"))
+
+    def test_an_agency_with_no_manifest_keeps_current(self):
+        self.refused({"at_sha": self.sha2, "agency_sha": self.ag["c"]},
+                     "cannot print its migration manifest", FAKE_MANIFEST_STATUS="1")
 
     def test_a_failed_restart_fails_the_sync_with_the_release_installed(self):
         self.artifact(101, self.sha1)
@@ -907,6 +929,15 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertNotIn("agency:concurrency:scarlett:draining", after["redis"])
         self.assertIn("1 run(s) in flight", done.stdout)
         self.assertIsNone(self.stopped_list())
+
+    def test_a_daemon_that_does_not_stop_takes_jobs_again(self):
+        # Still running after a failed stop: the flag the stop set is lifted,
+        # or the daemon would refuse every job until its next restart.
+        self.env["STOP_JOB"] = "false"
+        done, after = self.run_restart(mode=["stop"])
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left a running daemon refusing work")
+        self.assertIn("patch did not stop", done.stdout)
 
     def test_stop_with_no_daemon_running_stops_nothing(self):
         done, after = self.run_restart(pid=None, mode=["stop"])
