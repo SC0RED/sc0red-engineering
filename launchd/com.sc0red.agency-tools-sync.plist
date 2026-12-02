@@ -1,12 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Rendered by `make install-sync`, which fills in the script path, the
-     runtime directory and PATH. Runs scripts/sync_agency_tools.sh every 10
+     runtime directory, PATH and the job's bash. Runs scripts/sync_agency_tools.sh every 10
      minutes and at load. `make sync-tools` kickstarts this job; launchd never
      starts it while a run is alive, so syncs never overlap.
      bash, not launchd, opens the log: with StandardOutPath on the external
      SSD, every run exited 78 (EX_CONFIG) before the script started, while
-     /bin/bash, granted Full Disk Access, can write there. -->
+     /bin/bash, granted Full Disk Access, can write there.
+     The script itself runs under @BASH@ (Homebrew's bash), never /bin/bash:
+     macOS makes the first non-Apple binary a launchd job execs its TCC
+     "responsible process", and every program the job starts asks TCC as
+     that binary. Under /bin/bash each program the sync starts (cargo, git,
+     python, and each new release's agency, a new path every release) asked
+     for the removable-volume grant on its own, and one unanswered prompt
+     (12/01, the new release's `agency migration-manifest`) blocked every SSD
+     open behind it. Under @BASH@ they all ask as @BASH@, whose grant the
+     daemons already use, so no release needs a grant of its own. -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
@@ -15,7 +24,7 @@
   <array>
     <string>/bin/bash</string>
     <string>-c</string>
-    <string>exec /bin/bash "$0" &gt;&gt;"$1" 2&gt;&amp;1</string>
+    <string>exec @BASH@ "$0" &gt;&gt;"$1" 2&gt;&amp;1</string>
     <string>@SCRIPT@</string>
     <string>@RUNTIME@/sync.log</string>
   </array>

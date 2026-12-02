@@ -2,13 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- One agent's agency daemon. Rendered per agent by `make install-daemon
      AGENT=<agent>`, which fills in the label, the launcher, the agent, the
-     log and PATH. The launcher (scripts/start_daemon.sh) loads the agent's
+     log, PATH and the job's bash. The launcher (scripts/start_daemon.sh) loads the agent's
      agent.env, takes the 1Password service-account token from the login
      keychain and execs the daemon through run_on_release.sh, so the job's pid
      is the daemon's.
      bash, not launchd, opens the log: launchd cannot open a file on the
      external SSD (StandardOutPath there exits 78, EX_CONFIG), while /bin/bash,
-     granted Full Disk Access, can.
+     granted Full Disk Access, can. The launcher runs under @BASH@
+     (Homebrew's bash), never /bin/bash: the first non-Apple binary a launchd
+     job execs is its TCC "responsible process", so the daemon, whichever
+     release's agency it is, and every tool it starts ask TCC for the SSD as
+     @BASH@, one grant for every release (com.sc0red.agency-tools-sync.plist).
      A stop sends SIGTERM, and launchd SIGKILLs the daemon at most 60 s later:
      it cuts a gui-domain job's ExitTimeOut to 60 (macOS 26; 15 is honoured,
      330 became 60), well short of Agency's 300 s drain. So every stop here is
@@ -35,7 +39,7 @@
   <array>
     <string>/bin/bash</string>
     <string>-c</string>
-    <string>exec /bin/bash "$0" "$1" &gt;&gt;"$2" 2&gt;&amp;1</string>
+    <string>exec @BASH@ "$0" "$1" &gt;&gt;"$2" 2&gt;&amp;1</string>
     <string>@LAUNCHER@</string>
     <string>@AGENT@</string>
     <string>@LOG@</string>
