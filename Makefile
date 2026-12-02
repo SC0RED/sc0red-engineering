@@ -22,6 +22,17 @@ AGENTS := patch scarlett
 override AGENCY_RUNTIME_DIR := /Volumes/SSD/agency-runtime
 SYNC_LABEL := com.sc0red.agency-tools-sync
 SYNC_PLIST := $(HOME)/Library/LaunchAgents/$(SYNC_LABEL).plist
+# The bash both launchd jobs run their script under: bash as this shell
+# resolves it, Homebrew's. The first non-Apple binary a launchd job execs is
+# its TCC "responsible process", and every program the job starts asks TCC for
+# the SSD as that binary. Under Apple's /bin/bash, every program asked on its
+# own, so each new release's agency (a new path) needed a grant of its own,
+# and one unanswered prompt blocked every SSD open (12/01). Under this bash
+# they all share its one grant. Apple's bash is refused.
+JOB_BASH := $(shell command -v bash 2>/dev/null)
+define check-job-bash
+case "$(JOB_BASH)" in "" | /bin/* | /usr/bin/*) echo "$(1): bash on PATH is '$(JOB_BASH)', not Homebrew's; the job's SSD grant is its bash's (put Homebrew's bin first on PATH)"; exit 1 ;; esac
+endef
 
 check: check-structure check-system-docs validate-workspace tool-refs ## Every check (bare make)
 	@echo "sc0red-engineering: every check passed"
@@ -84,6 +95,7 @@ sync-tools: ## Run the agency-tools sync job now (after install-sync)
 # op reach the team database. HOME is this shell's (rustup, gh).
 SYNC_TOOLS := cargo gh uv git python3 redis-cli docker op
 install-sync: ## Install the scripts + load the launchd job that runs the sync
+	@$(call check-job-bash,install-sync)
 	@for tool in $(SYNC_TOOLS); do command -v $$tool >/dev/null || { echo "install-sync: no $$tool on PATH"; exit 1; }; done; \
 	test -x "$$(dirname "$$(command -v cargo)")/rustup" || { echo "install-sync: $$(command -v cargo) is not rustup's cargo; put ~/.cargo/bin first on PATH"; exit 1; }; \
 	path=$$(for tool in $(SYNC_TOOLS); do dirname "$$(command -v $$tool)"; done | awk '!seen[$$0]++' | paste -sd: -):/usr/bin:/bin; \
@@ -92,7 +104,7 @@ install-sync: ## Install the scripts + load the launchd job that runs the sync
 		scripts/team_db.sh scripts/stop_launchd_job.sh "$(AGENCY_RUNTIME_DIR)/bin/" || exit 1; \
 	new="$(SYNC_PLIST).new"; trap 'rm -f "$$new"' EXIT; \
 	sed -e "s|@SCRIPT@|$(AGENCY_RUNTIME_DIR)/bin/sync_agency_tools.sh|g" -e "s|@RUNTIME@|$(AGENCY_RUNTIME_DIR)|g" \
-		-e "s|@PATH@|$$path|g" -e "s|@HOME@|$(HOME)|g" launchd/$(SYNC_LABEL).plist > "$$new" || exit 1; \
+		-e "s|@PATH@|$$path|g" -e "s|@HOME@|$(HOME)|g" -e "s|@BASH@|$(JOB_BASH)|g" launchd/$(SYNC_LABEL).plist > "$$new" || exit 1; \
 	plutil -lint -s "$$new" || { echo "install-sync: rendered plist is invalid; nothing loaded"; exit 1; }; \
 	mv "$$new" "$(SYNC_PLIST)" || exit 1; \
 	domain="gui/$$(id -u)"; \
@@ -116,6 +128,7 @@ DAEMON_TOOLS := claude op gh git python3 uv make docker cargo node
 DAEMON_AGENT = $(if $(filter $(AGENT),$(AGENTS)),$(AGENT),$(error AGENT must be one of $(AGENTS)))
 install-daemon: ## Install + (re)load an agent's daemon: AGENT=patch
 	@grep -q '^PORT=' workspaces/$(DAEMON_AGENT)/agent.env || { echo "install-daemon: workspaces/$(AGENT)/agent.env has no daemon settings (PORT)"; exit 1; }
+	@$(call check-job-bash,install-daemon)
 	@test -x "$(AGENCY_RUNTIME_DIR)/current/agency/agency" || { echo "install-daemon: no agency in $(AGENCY_RUNTIME_DIR)/current; run make install-sync and let the sync install a release"; exit 1; }
 	@for tool in $(DAEMON_TOOLS); do command -v $$tool >/dev/null || { echo "install-daemon: no $$tool on PATH"; exit 1; }; done; \
 	path=$$(for tool in $(DAEMON_TOOLS); do dirname "$$(command -v $$tool)"; done | awk '!seen[$$0]++' | paste -sd: -):/usr/bin:/bin:/usr/sbin:/sbin; \
@@ -125,7 +138,7 @@ install-daemon: ## Install + (re)load an agent's daemon: AGENT=patch
 	mkdir -p "$(AGENCY_RUNTIME_DIR)/bin" "$$ws" "$(AGENCY_RUNTIME_DIR)/$(AGENT)" "$(dir $(SYNC_PLIST))" || exit 1; \
 	sed -e "s|@LABEL@|$$label|g" -e "s|@LAUNCHER@|$(AGENCY_RUNTIME_DIR)/bin/start_daemon.sh|g" -e "s|@AGENT@|$(AGENT)|g" \
 		-e "s|@LOG@|$(AGENCY_RUNTIME_DIR)/$(AGENT)/agency.log|g" -e "s|@RUNTIME@|$(AGENCY_RUNTIME_DIR)|g" \
-		-e "s|@PATH@|$$path|g" launchd/com.sc0red.agency-daemon.plist > "$$new" || exit 1; \
+		-e "s|@PATH@|$$path|g" -e "s|@BASH@|$(JOB_BASH)|g" launchd/com.sc0red.agency-daemon.plist > "$$new" || exit 1; \
 	plutil -lint -s "$$new" || { echo "install-daemon: rendered plist is invalid; nothing changed"; exit 1; }; \
 	rm -rf "$$stage" && mkdir -p "$$stage" || exit 1; \
 	cp -R workspaces/$(AGENT) workspaces/shared "$$stage/" || { echo "install-daemon: could not stage the workspace; nothing changed"; exit 1; }; \

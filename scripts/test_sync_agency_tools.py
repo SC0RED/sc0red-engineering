@@ -1077,13 +1077,23 @@ class RestartStaleDaemonsTest(unittest.TestCase):
 class DaemonPlistTest(unittest.TestCase):
     """launchd cuts a gui-domain job's ExitTimeOut to 60 s; the plist says so."""
 
+    PLIST = os.path.join(os.path.dirname(HERE), "launchd", "com.sc0red.agency-daemon.plist")
+
     def test_exit_timeout_is_what_launchd_allows(self):
         import plistlib
 
-        path = os.path.join(os.path.dirname(HERE), "launchd", "com.sc0red.agency-daemon.plist")
-        with open(path, "rb") as handle:
+        with open(self.PLIST, "rb") as handle:
             job = plistlib.loads(handle.read().replace(b"@", b"x"))
         self.assertLessEqual(job["ExitTimeOut"], 60)
+
+    def test_the_launcher_runs_under_the_installed_bash(self):
+        # The daemon's TCC responsible process is the first non-Apple binary
+        # the job execs: the bash install-daemon names, never /bin/bash.
+        import plistlib
+
+        with open(self.PLIST) as handle:
+            job = plistlib.loads(handle.read().replace("@BASH@", "/brew/bin/bash").replace("@", "x").encode())
+        self.assertEqual(job["ProgramArguments"][2].split()[:2], ["exec", "/brew/bin/bash"])
 
 
 class LaunchAgentTest(unittest.TestCase):
@@ -1097,11 +1107,12 @@ class LaunchAgentTest(unittest.TestCase):
 
     PLIST = os.path.join(os.path.dirname(HERE), "launchd", "com.sc0red.agency-tools-sync.plist")
 
-    def rendered(self, script, runtime):
+    def rendered(self, script, runtime, bash="/brew/bin/bash"):
         import plistlib
 
         with open(self.PLIST) as handle:
-            text = handle.read().replace("@SCRIPT@", script).replace("@RUNTIME@", runtime).replace("@PATH@", "/usr/bin:/bin").replace("@HOME@", runtime)
+            text = (handle.read().replace("@SCRIPT@", script).replace("@RUNTIME@", runtime)
+                    .replace("@PATH@", "/usr/bin:/bin").replace("@HOME@", runtime).replace("@BASH@", bash))
         return plistlib.loads(text.encode())
 
     def run_job(self, body, work=None):
@@ -1111,7 +1122,12 @@ class LaunchAgentTest(unittest.TestCase):
         script = os.path.join(work, "job.sh")
         with open(script, "w") as handle:
             handle.write(body)
-        job = self.rendered(script, work)
+        # The job's bash: a stand-in that says it ran, then runs the script.
+        bash = os.path.join(work, "job-bash")
+        with open(bash, "w") as handle:
+            handle.write(f'#!/bin/bash\necho "job-bash $*" >> "{work}/job-bash.log"\nexec /bin/bash "$@"\n')
+        os.chmod(bash, 0o755)
+        job = self.rendered(script, work, bash)
         status = subprocess.run(job["ProgramArguments"], env=job["EnvironmentVariables"], stdin=subprocess.DEVNULL, capture_output=True).returncode
         log = os.path.join(work, "sync.log")
         return work, status, read(log) if os.path.exists(log) else None
@@ -1134,6 +1150,15 @@ class LaunchAgentTest(unittest.TestCase):
         self.assertEqual(log, "out\nerr\n")
         _, _, log = self.run_job('echo again\n', work)
         self.assertEqual(log, "out\nerr\nagain\n")
+
+    def test_the_script_runs_under_the_installed_bash(self):
+        # /bin/bash only opens the log; the script runs under the bash
+        # install-sync names, so every program the sync starts asks TCC as
+        # that bash, never as itself (each new release's agency is a new path).
+        work, status, log = self.run_job('echo ran\n')
+        self.assertEqual(status, 0)
+        self.assertEqual(log, "ran\n")
+        self.assertEqual(read(os.path.join(work, "job-bash.log")), f"job-bash {work}/job.sh\n")
 
     def test_the_script_status_is_the_job_status(self):
         _, status, log = self.run_job('echo failing; exit 3\n')
