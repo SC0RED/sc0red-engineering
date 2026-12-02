@@ -94,9 +94,9 @@ class Recipes(unittest.TestCase):
     def recipe(self, target):
         return re.search(rf"^{target}:.*?\n((?:\t.*\n)+)", self.text, re.MULTILINE).group(1)
 
-    def stop(self, recipe):
+    def stop(self, recipe, command="scripts/stop_launchd_job.sh"):
         """Where the recipe stops its job; a failed stop ends the recipe."""
-        stop = recipe.index("scripts/stop_launchd_job.sh")
+        stop = recipe.index(command)
         self.assertIn("exit 1", recipe[stop:recipe.index("\n", stop)])
         return stop
 
@@ -104,8 +104,11 @@ class Recipes(unittest.TestCase):
         self.assertNotIn("launchctl bootout", self.text)
 
     def test_install_daemon_stops_before_any_swap(self):
+        # Only once the daemon is idle: launchd SIGKILLs a stopping daemon after
+        # 60 s, so a stop with a run in flight orphans the run (Agency#1057).
         recipe = self.recipe("install-daemon")
-        stop = self.stop(recipe)
+        self.assertNotIn("scripts/stop_launchd_job.sh", recipe)
+        stop = self.stop(recipe, "scripts/restart_stale_daemons.sh drain-stop $(AGENT)")
         # Every move (the launchers, the workspace swap loop's old-out and new-in,
         # the plist) and the bootstrap.
         changes = [m.start() for m in re.finditer(r"\bmv |launchctl bootstrap", recipe)]

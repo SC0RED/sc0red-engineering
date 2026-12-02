@@ -9,10 +9,14 @@
      bash, not launchd, opens the log: launchd cannot open a file on the
      external SSD (StandardOutPath there exits 78, EX_CONFIG), while /bin/bash,
      granted Full Disk Access, can.
-     A stop sends SIGTERM to the daemon, which takes no new job and waits up to
-     five minutes for runs in flight; ExitTimeOut gives it that long before
-     SIGKILL. launchd then kills what is left in the job's own process group
-     only. Agency starts claude and its python tools in process groups of
+     A stop sends SIGTERM, and launchd SIGKILLs the daemon at most 60 s later:
+     it cuts a gui-domain job's ExitTimeOut to 60 (macOS 26; 15 is honoured,
+     330 became 60), well short of Agency's 300 s drain. So every stop here is
+     made idle first: install-daemon and restart_stale_daemons.sh set the
+     daemon's draining flag and wait for every run slot before they stop it.
+     ExitTimeOut says the 60 launchd allows. launchd then kills what is left in
+     the job's own process group only. Agency starts claude and its python
+     tools in process groups of
      their own, so after a crash or a SIGKILL they keep running: unlike
      systemd's cgroup on the Linux boxes, launchd does not reap them (README,
      "Orphaned runs").
@@ -50,7 +54,7 @@
   <key>ThrottleInterval</key>
   <integer>30</integer>
   <key>ExitTimeOut</key>
-  <integer>330</integer>
+  <integer>60</integer>
   <key>Nice</key>
   <integer>10</integer>
   <key>ProcessType</key>
