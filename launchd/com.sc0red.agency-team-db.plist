@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The team database server, Homebrew's Postgres 16 (scripts/team_db_server.sh).
+     Rendered by `make install-team-db`, which fills in the launcher, the
+     runtime directory, the log and the job's bash.
+     /bin/bash opens the log, because launchd cannot open a file on the
+     external SSD (StandardOutPath there exits 78, EX_CONFIG). The launcher
+     runs under @BASH@ (Homebrew's bash), never /bin/bash: the first non-Apple
+     binary a launchd job execs is its TCC "responsible process", so Postgres
+     reaches its data on the SSD with that bash's one grant, which the other
+     jobs already use (com.sc0red.agency-tools-sync.plist).
+     KeepAlive restarts it after a crash (a non-zero exit). The launcher exits
+     0 while there is no cluster yet, and team_db.sh starts the job once it
+     has made one. A stop is a fast shutdown:
+     the launcher turns launchd's SIGTERM into Postgres's SIGINT, well inside
+     the 60 s launchd allows before SIGKILL. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.sc0red.agency-team-db</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-c</string>
+    <string>exec @BASH@ "$0" &gt;&gt;"$1" 2&gt;&amp;1</string>
+    <string>@SERVER@</string>
+    <string>@LOG@</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>AGENCY_RUNTIME_DIR</key>
+    <string>@RUNTIME@</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ExitTimeOut</key>
+  <integer>60</integer>
+  <key>ProcessType</key>
+  <string>Standard</string>
+</dict>
+</plist>

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Layer 2 of the test plan, the scripted part: an installed daemon survives
 #   1. a daemon restart   (launchctl kickstart -k: SIGTERM, drain, respawn),
-#   2. a Postgres outage  (the team container stopped across a board check,
-#                          then started: the daemon keeps running, buffers
+#   2. a Postgres outage  (the team database server, launchd job
+#                          com.sc0red.agency-team-db, stopped across a board
+#                          check, then started: the daemon keeps running, buffers
 #                          that check's event and writes it once Postgres is
 #                          back),
 #   3. a launchd reload   (bootout + bootstrap of its plist).
@@ -30,14 +31,30 @@ domain="gui/$(id -u)"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 log="$RUNTIME/$agent/agency.log"
 port=$(sed -n 's/^PORT=//p' "$RUNTIME/workspaces/$agent/agent.env")
-CONTAINER=agency-team-pg
-PSQL=(docker exec "$CONTAINER" psql -U agency_team_admin -d agency_team -tAc)
+server="$domain/com.sc0red.agency-team-db"
+pg_bin=$(cat "$RUNTIME/team-db/pg-bin")
+# The admin login's password, from the item team_db.sh made, as it reads it.
+OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -s "${OP_SERVICE_ACCOUNT_KEYCHAIN_ITEM:-sc0red-agency-op-service-account}" -w)
+export OP_SERVICE_ACCOUNT_TOKEN
+PGPASSWORD=$(op read "op://Engineering/Agency team daemons/admin_password")
+export PGPASSWORD
+PSQL=("$pg_bin/psql" -h 127.0.0.1 -p 5460 -U agency_team_admin -d agency_team -X -tAc)
 # One two-minute cron tick plus a restart.
 WAIT_SECS=200
 
 fail() { printf 'survival: FAIL %s\n' "$*" >&2; exit 1; }
 pass() { printf 'survival: ok   %s\n' "$*"; }
 job_pid() { launchctl print "$domain/$label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p'; }
+# Start the team database's job once its launcher has exited: a kickstart while
+# it is still shutting down does nothing, and its clean exit is not restarted.
+start_team_db() {
+  local deadline=$((SECONDS + 90))
+  while launchctl print "$server" 2>/dev/null | grep -q '^[[:space:]]*pid = '; do
+    [ "$SECONDS" -lt "$deadline" ] || { echo "survival: $server still running 90s after SIGTERM" >&2; return 1; }
+    sleep 1
+  done
+  launchctl kickstart "$server" >/dev/null
+}
 utc_now() { date -u '+%Y-%m-%d %H:%M:%S+00'; }
 
 wait_healthy() {
@@ -51,8 +68,8 @@ wait_healthy() {
 
 wait_postgres() {
   local deadline=$((SECONDS + 60))
-  until docker exec "$CONTAINER" pg_isready >/dev/null 2>&1; do
-    [ "$SECONDS" -lt "$deadline" ] || fail "$1: $CONTAINER not ready within 60s"
+  until "$pg_bin/pg_isready" -q -h 127.0.0.1 -p 5460; do
+    [ "$SECONDS" -lt "$deadline" ] || fail "$1: the team database not ready within 60s"
     sleep 1
   done
 }
@@ -92,9 +109,16 @@ before=$after
 offset=$(wc -c <"$log")
 down=$(utc_now)
 # However the test ends while the shared database is down, it comes back.
-trap 'docker start "$CONTAINER" >/dev/null' EXIT
-docker stop "$CONTAINER" >/dev/null
-pass "postgres outage: $CONTAINER stopped"
+# SIGTERM is a fast shutdown (team_db_server.sh) and exit 0, which launchd's
+# KeepAlive leaves stopped until the kickstart.
+trap 'start_team_db' EXIT
+launchctl kill SIGTERM "$server"
+deadline=$((SECONDS + 60))
+while "$pg_bin/pg_isready" -q -h 127.0.0.1 -p 5460; do
+  [ "$SECONDS" -lt "$deadline" ] || fail "postgres outage: the team database still answers 60s after SIGTERM"
+  sleep 1
+done
+pass "postgres outage: the team database stopped"
 deadline=$((SECONDS + WAIT_SECS))
 until tail -c "+$((offset + 1))" "$log" | grep '"schedule stopped in preRun' >/dev/null; do
   [ "$SECONDS" -lt "$deadline" ] || fail "postgres outage: no board check fired within ${WAIT_SECS}s"
@@ -102,10 +126,10 @@ until tail -c "+$((offset + 1))" "$log" | grep '"schedule stopped in preRun' >/d
 done
 pass "postgres outage: a board check fired with the database down"
 up=$(utc_now)
-docker start "$CONTAINER" >/dev/null
 trap - EXIT
+start_team_db || fail "postgres outage: the team database did not start again"
 wait_postgres "postgres outage"
-pass "postgres outage: $CONTAINER is back"
+pass "postgres outage: the team database is back"
 wait_healthy "postgres outage"
 [ "$(job_pid)" = "$before" ] || fail "postgres outage: the daemon restarted (pid $before -> $(job_pid))"
 pass "postgres outage: daemon kept running (pid $before)"

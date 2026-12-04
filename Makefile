@@ -1,6 +1,6 @@
 .PHONY: check check-structure no-symlinks check-workspace test-sync test-stop-launchd-job check-system-docs \
         validate-workspace tool-refs vendor-shared pyyaml sync-tools install-sync help \
-        team-db install-daemon daemon-health test-survival
+        team-db install-team-db test-team-db install-daemon daemon-health test-survival
 
 .DEFAULT_GOAL := check
 
@@ -40,7 +40,7 @@ check: check-structure check-system-docs validate-workspace tool-refs ## Every c
 # The checks that need no private sibling checkout: the subset Actions runs,
 # since this repo has no credentials for engineering-standards, agency-tools
 # or Agency.
-check-structure: no-symlinks check-workspace test-sync test-stop-launchd-job ## Checks that need no sibling checkout (Actions)
+check-structure: no-symlinks check-workspace test-sync test-stop-launchd-job test-team-db ## Checks that need no sibling checkout (Actions)
 
 # The Agency runtime rejects a symlink that escapes the workspace root, and the
 # vendored shared docs are a real sibling directory, never a link.
@@ -76,6 +76,15 @@ test-stop-launchd-job:
 	TMPDIR="$$stage" python3 scripts/test_stop_launchd_job.py >"$$stage/out" 2>&1 \
 		&& echo "test-stop-launchd-job: OK" || { cat "$$stage/out"; exit 1; }
 
+# scripts/team_db_server.sh against a fake postgres, and
+# scripts/team_db_move_off_docker.sh against a fake docker, launchctl, op,
+# Postgres and the scripts it runs, in a temporary directory under the repo.
+test-team-db:
+	@stage=$$(mktemp -d "$(CURDIR)/.validate.XXXXXX") || { echo "test-team-db: could not make a staging directory"; exit 1; }; \
+	trap 'rm -rf "$$stage"' EXIT; \
+	TMPDIR="$$stage" python3 scripts/test_team_db.py >"$$stage/out" 2>&1 \
+		&& echo "test-team-db: OK" || { cat "$$stage/out"; exit 1; }
+
 # Run the launchd sync job now. Only launchd runs scripts/sync_agency_tools.sh,
 # and it never starts the job while a run is alive, so syncs never overlap;
 # kickstart without -k leaves a running sync alone. Output: the sync log.
@@ -91,9 +100,10 @@ sync-tools: ## Run the agency-tools sync job now (after install-sync)
 # checkout. Rerun after changing any of them. PATH is the directories of the
 # tools below as this shell resolves them, in this order: cargo builds Agency
 # and must be rustup's (the only one that honours rust-toolchain.toml), so its
-# directory comes before /usr/local/bin, where Homebrew's cargo is; docker and
-# op reach the team database. HOME is this shell's (rustup, gh).
-SYNC_TOOLS := cargo gh uv git python3 redis-cli docker op
+# directory comes before /usr/local/bin, where Homebrew's cargo is; op and
+# brew reach the team database (brew only finds the Postgres a first cluster
+# is initialized with). HOME is this shell's (rustup, gh).
+SYNC_TOOLS := cargo gh uv git python3 redis-cli op brew
 install-sync: ## Install the scripts + load the launchd job that runs the sync
 	@$(call check-job-bash,install-sync)
 	@for tool in $(SYNC_TOOLS); do command -v $$tool >/dev/null || { echo "install-sync: no $$tool on PATH"; exit 1; }; done; \
@@ -114,6 +124,31 @@ install-sync: ## Install the scripts + load the launchd job that runs the sync
 
 team-db: ## Create/start the team Postgres, then migrate + provision it (idempotent)
 	@scripts/team_db.sh
+
+# Install the team database server: scripts/team_db_server.sh into
+# $(AGENCY_RUNTIME_DIR)/bin (replaced by a rename) and its launchd job
+# (launchd/com.sc0red.agency-team-db.plist) rendered into LaunchAgents. Nothing
+# is loaded here: team_db.sh loads the job once there is a cluster (a fresh
+# install's make team-db, or scripts/team_db_move_off_docker.sh). A job already
+# loaded keeps running; the new launcher and plist take effect at its next
+# load. Needs Homebrew's postgresql@16.
+TEAM_DB_LABEL := com.sc0red.agency-team-db
+TEAM_DB_PLIST := $(HOME)/Library/LaunchAgents/$(TEAM_DB_LABEL).plist
+install-team-db: ## Install the team Postgres server's script + launchd job (Homebrew postgresql@16)
+	@$(call check-job-bash,install-team-db)
+	@test -x "$$(brew --prefix postgresql@16 2>/dev/null)/bin/postgres" || { echo "install-team-db: no Homebrew postgresql@16 (brew install postgresql@16)"; exit 1; }; \
+	mkdir -p "$(AGENCY_RUNTIME_DIR)/bin" "$(AGENCY_RUNTIME_DIR)/team-db" "$(dir $(TEAM_DB_PLIST))" || exit 1; \
+	install -S -m 0755 scripts/team_db_server.sh "$(AGENCY_RUNTIME_DIR)/bin/" || exit 1; \
+	new="$(TEAM_DB_PLIST).new"; trap 'rm -f "$$new"' EXIT; \
+	sed -e "s|@SERVER@|$(AGENCY_RUNTIME_DIR)/bin/team_db_server.sh|g" -e "s|@LOG@|$(AGENCY_RUNTIME_DIR)/team-db/postgres.log|g" \
+		-e "s|@RUNTIME@|$(AGENCY_RUNTIME_DIR)|g" -e "s|@BASH@|$(JOB_BASH)|g" launchd/$(TEAM_DB_LABEL).plist > "$$new" || exit 1; \
+	plutil -lint -s "$$new" || { echo "install-team-db: rendered plist is invalid; nothing installed"; exit 1; }; \
+	mv "$$new" "$(TEAM_DB_PLIST)" || exit 1; \
+	if launchctl print "gui/$$(id -u)/$(TEAM_DB_LABEL)" >/dev/null 2>&1; then \
+		echo "install-team-db: installed; $(TEAM_DB_LABEL) is running and takes it up at its next load"; \
+	else \
+		echo "install-team-db: installed; make team-db (or scripts/team_db_move_off_docker.sh) loads $(TEAM_DB_LABEL)"; \
+	fi
 
 # Install one agent's daemon: its workspace beside the vendored shared/, the
 # launcher, and its launchd job (launchd/com.sc0red.agency-daemon.plist,
