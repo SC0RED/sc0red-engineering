@@ -86,16 +86,21 @@ OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -s "$KEYCHAIN_ITEM" -w
   || fail "no login-keychain item $KEYCHAIN_ITEM"
 export OP_SERVICE_ACCOUNT_TOKEN
 
-restart_daemons() {
-  "$HERE/restart_stale_daemons.sh" start || log "could not start every daemon; run scripts/restart_stale_daemons.sh start"
+# Start the daemons and the sync job again: both are tried, and the exit is
+# non-zero, named on stderr, when either did not start.
+start_again() {
+  local status=0
+  "$HERE/restart_stale_daemons.sh" start \
+    || { printf 'team-db-move: not every daemon started; run scripts/restart_stale_daemons.sh start\n' >&2; status=1; }
+  launchctl bootstrap "$domain" "$SYNC_PLIST" \
+    || { printf 'team-db-move: %s did not load; run make install-sync\n' "$SYNC_LABEL" >&2; status=1; }
+  return $status
 }
-restart_sync() { launchctl bootstrap "$domain" "$SYNC_PLIST" || log "could not load $SYNC_LABEL again; run make install-sync"; }
 
-moved=0
 container_stopped=0
 undo() {
   local status=$?
-  [ "$moved" = 1 ] && return
+  set +e
   log "the move stopped; undoing it"
   if [ "$container_stopped" = 1 ]; then
     if "$HERE/stop_launchd_job.sh" "$domain/$SERVER_LABEL"; then
@@ -106,8 +111,7 @@ undo() {
       log "$SERVER_LABEL did not stop, so $DATA is kept and $CONTAINER stays stopped; stop the job, remove $DATA, docker start $CONTAINER"
     fi
   fi
-  restart_daemons
-  restart_sync
+  start_again
   exit "$status"
 }
 trap undo EXIT
@@ -161,9 +165,7 @@ log "row counts match: $(wc -l < "$move/counts.after" | tr -d ' ') tables, $(awk
 "$HERE/team_db.sh"
 
 # 7. Serve from it.
-moved=1
 trap - EXIT
-restart_daemons
-restart_sync
+start_again || fail "the team database moved, but not everything started again (above)"
 log "done: the team database is $DATABASE on the native server, 127.0.0.1:$HOST_PORT ($DATA)"
 log "$CONTAINER is stopped and will not restart; delete it, its volume and $move after a week"

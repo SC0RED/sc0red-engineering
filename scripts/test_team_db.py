@@ -159,6 +159,7 @@ else
 fi
 """,
     "scripts/restart_stale_daemons.sh": "#!/usr/bin/env bash\n" + LOG + """[ "$1" = drain-stop ] && [ "$2" = "$FAKE_DRAIN_FAILS" ] && exit 1
+[ "$1" = start ] && [ -n "$FAKE_START_FAILS" ] && exit 1
 exit 0
 """,
     "scripts/stop_launchd_job.sh": "#!/usr/bin/env bash\n" + LOG,
@@ -188,7 +189,7 @@ class Move(unittest.TestCase):
             "TEAM_DB_PG_BIN": pg_bin, "FAKE_PG_BIN": pg_bin,
             "FAKE_CONTAINER_RUNNING": "true", "FAKE_LOADED": "patch scarlett",
             "FAKE_NATIVE_VERSION": "16.15", "FAKE_COUNTS_BEFORE": BEFORE, "FAKE_COUNTS_AFTER": BEFORE,
-            "FAKE_DRAIN_FAILS": "", "FAKE_PROVISION_FAILS": "",
+            "FAKE_DRAIN_FAILS": "", "FAKE_PROVISION_FAILS": "", "FAKE_START_FAILS": "",
         }
 
     def tearDown(self):
@@ -273,6 +274,17 @@ class Move(unittest.TestCase):
     def test_a_failed_provisioning_undoes_the_move(self):
         done, calls = self.move(FAKE_PROVISION_FAILS="1")
         self.assert_undone(done, calls)
+
+    def test_daemons_that_do_not_start_again_fail_the_run(self):
+        # Moved, but not serving: never reported as done.
+        done, calls = self.move(FAKE_START_FAILS="1")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("not every daemon started", done.stderr)
+        self.assertIn("moved, but not everything started again", done.stderr)
+        self.assertNotIn("done:", done.stdout)
+        # Both are tried, and the move is not undone.
+        self.assert_daemons_and_sync_back(calls)
+        self.assert_none(calls, r"^docker start")
 
     def test_a_daemon_that_does_not_stop_idle_changes_nothing(self):
         done, calls = self.move(FAKE_DRAIN_FAILS="scarlett")
