@@ -30,7 +30,8 @@
 # A failure or an interrupt from step 1 on undoes the move: from step 3 on,
 # the server's job is stopped, the new cluster removed and the container
 # started again with its restart policy back; then the daemons and the sync
-# are started. Exit 1.
+# are started. Exit 1. If the server's job does not stop, the partial cluster
+# is kept and nothing that writes is started; the message says what to do.
 # Safe to re-run: a refused or undone move leaves no cluster behind, and a
 # move that finished is refused at step 0.
 #
@@ -108,7 +109,10 @@ undo() {
       docker update --restart unless-stopped "$CONTAINER" >/dev/null || log "could not restore $CONTAINER's restart policy"
       docker start "$CONTAINER" >/dev/null || log "could not start $CONTAINER"
     else
-      log "$SERVER_LABEL did not stop, so $DATA is kept and $CONTAINER stays stopped; stop the job, remove $DATA, docker start $CONTAINER"
+      # The partial cluster may still serve 5460: nothing that writes starts.
+      printf 'team-db-move: %s did not stop, so %s is kept, %s stays stopped, and the daemons and the sync stay stopped. Stop the job, remove %s, docker update --restart unless-stopped %s, docker start %s, then scripts/restart_stale_daemons.sh start and make install-sync\n' \
+        "$SERVER_LABEL" "$DATA" "$CONTAINER" "$DATA" "$CONTAINER" "$CONTAINER" >&2
+      exit "$status"
     fi
   fi
   start_again

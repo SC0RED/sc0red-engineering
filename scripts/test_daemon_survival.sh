@@ -45,6 +45,16 @@ WAIT_SECS=200
 fail() { printf 'survival: FAIL %s\n' "$*" >&2; exit 1; }
 pass() { printf 'survival: ok   %s\n' "$*"; }
 job_pid() { launchctl print "$domain/$label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p'; }
+# Start the team database's job once its launcher has exited: a kickstart while
+# it is still shutting down does nothing, and its clean exit is not restarted.
+start_team_db() {
+  local deadline=$((SECONDS + 90))
+  while launchctl print "$server" 2>/dev/null | grep -q '^[[:space:]]*pid = '; do
+    [ "$SECONDS" -lt "$deadline" ] || { echo "survival: $server still running 90s after SIGTERM" >&2; return 1; }
+    sleep 1
+  done
+  launchctl kickstart "$server" >/dev/null
+}
 utc_now() { date -u '+%Y-%m-%d %H:%M:%S+00'; }
 
 wait_healthy() {
@@ -101,7 +111,7 @@ down=$(utc_now)
 # However the test ends while the shared database is down, it comes back.
 # SIGTERM is a fast shutdown (team_db_server.sh) and exit 0, which launchd's
 # KeepAlive leaves stopped until the kickstart.
-trap 'launchctl kickstart "$server" >/dev/null' EXIT
+trap 'start_team_db' EXIT
 launchctl kill SIGTERM "$server"
 deadline=$((SECONDS + 60))
 while "$pg_bin/pg_isready" -q -h 127.0.0.1 -p 5460; do
@@ -116,8 +126,8 @@ until tail -c "+$((offset + 1))" "$log" | grep '"schedule stopped in preRun' >/d
 done
 pass "postgres outage: a board check fired with the database down"
 up=$(utc_now)
-launchctl kickstart "$server" >/dev/null
 trap - EXIT
+start_team_db || fail "postgres outage: the team database did not start again"
 wait_postgres "postgres outage"
 pass "postgres outage: the team database is back"
 wait_healthy "postgres outage"

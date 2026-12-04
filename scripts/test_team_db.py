@@ -162,7 +162,8 @@ fi
 [ "$1" = start ] && [ -n "$FAKE_START_FAILS" ] && exit 1
 exit 0
 """,
-    "scripts/stop_launchd_job.sh": "#!/usr/bin/env bash\n" + LOG,
+    "scripts/stop_launchd_job.sh": "#!/usr/bin/env bash\n" + LOG + """case "$1" in *agency-team-db) [ -z "$FAKE_SERVER_STOP_FAILS" ] ;; esac
+""",
 }
 BEFORE = "public.events 5,public.runs 2"
 
@@ -189,7 +190,7 @@ class Move(unittest.TestCase):
             "TEAM_DB_PG_BIN": pg_bin, "FAKE_PG_BIN": pg_bin,
             "FAKE_CONTAINER_RUNNING": "true", "FAKE_LOADED": "patch scarlett",
             "FAKE_NATIVE_VERSION": "16.15", "FAKE_COUNTS_BEFORE": BEFORE, "FAKE_COUNTS_AFTER": BEFORE,
-            "FAKE_DRAIN_FAILS": "", "FAKE_PROVISION_FAILS": "", "FAKE_START_FAILS": "",
+            "FAKE_DRAIN_FAILS": "", "FAKE_PROVISION_FAILS": "", "FAKE_START_FAILS": "", "FAKE_SERVER_STOP_FAILS": "",
         }
 
     def tearDown(self):
@@ -270,6 +271,15 @@ class Move(unittest.TestCase):
         done, calls = self.move(FAKE_COUNTS_AFTER="public.events 5")
         self.assertIn("row counts differ", done.stderr)
         self.assert_undone(done, calls)
+
+    def test_a_server_that_does_not_stop_keeps_every_writer_stopped(self):
+        # The partial cluster may still serve 5460; the container has the only
+        # whole copy.
+        done, calls = self.move(FAKE_PROVISION_FAILS="1", FAKE_SERVER_STOP_FAILS="1")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("the daemons and the sync stay stopped", done.stderr)
+        self.assertTrue(os.path.exists(self.data))
+        self.assert_none(calls, r"^docker start|restart_stale_daemons\.sh start|bootstrap")
 
     def test_a_failed_provisioning_undoes_the_move(self):
         done, calls = self.move(FAKE_PROVISION_FAILS="1")
