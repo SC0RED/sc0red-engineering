@@ -1,4 +1,4 @@
-.PHONY: check check-structure no-symlinks check-workspace test-sync test-stop-launchd-job check-system-docs \
+.PHONY: check check-structure no-symlinks check-workspace test-sync test-stop-launchd-job test-job-path check-system-docs \
         validate-workspace tool-refs vendor-shared pyyaml sync-tools install-sync help \
         team-db install-team-db test-team-db install-daemon daemon-health test-survival
 
@@ -40,7 +40,7 @@ check: check-structure check-system-docs validate-workspace tool-refs ## Every c
 # The checks that need no private sibling checkout: the subset Actions runs,
 # since this repo has no credentials for engineering-standards, agency-tools
 # or Agency.
-check-structure: no-symlinks check-workspace test-sync test-stop-launchd-job test-team-db ## Checks that need no sibling checkout (Actions)
+check-structure: no-symlinks check-workspace test-sync test-stop-launchd-job test-job-path test-team-db ## Checks that need no sibling checkout (Actions)
 
 # The Agency runtime rejects a symlink that escapes the workspace root, and the
 # vendored shared docs are a real sibling directory, never a link.
@@ -76,6 +76,14 @@ test-stop-launchd-job:
 	TMPDIR="$$stage" python3 scripts/test_stop_launchd_job.py >"$$stage/out" 2>&1 \
 		&& echo "test-stop-launchd-job: OK" || { cat "$$stage/out"; exit 1; }
 
+# scripts/job_path.sh, and the PATH install-daemon and install-sync give their
+# jobs: the pinned toolchains win over Homebrew's.
+test-job-path:
+	@stage=$$(mktemp -d "$(CURDIR)/.validate.XXXXXX") || { echo "test-job-path: could not make a staging directory"; exit 1; }; \
+	trap 'rm -rf "$$stage"' EXIT; \
+	TMPDIR="$$stage" python3 scripts/test_job_path.py >"$$stage/out" 2>&1 \
+		&& echo "test-job-path: OK" || { cat "$$stage/out"; exit 1; }
+
 # scripts/team_db_server.sh against a fake postgres, and
 # scripts/team_db_move_off_docker.sh against a fake docker, launchctl, op,
 # Postgres and the scripts it runs, in a temporary directory under the repo.
@@ -98,7 +106,7 @@ sync-tools: ## Run the agency-tools sync job now (after install-sync)
 # half-copied file), then render the launchd job (every 10 minutes and at
 # load) against that copy and (re)load it: the job never depends on this
 # checkout. Rerun after changing any of them. PATH is the directories of the
-# tools below as this shell resolves them, in this order: cargo builds Agency
+# tools below as this shell resolves them (scripts/job_path.sh), in this order: cargo builds Agency
 # and must be rustup's (the only one that honours rust-toolchain.toml), so its
 # directory comes before /usr/local/bin, where Homebrew's cargo is; op and
 # brew reach the team database (brew only finds the Postgres a first cluster
@@ -106,9 +114,7 @@ sync-tools: ## Run the agency-tools sync job now (after install-sync)
 SYNC_TOOLS := cargo gh uv git python3 redis-cli op brew
 install-sync: ## Install the scripts + load the launchd job that runs the sync
 	@$(call check-job-bash,install-sync)
-	@for tool in $(SYNC_TOOLS); do command -v $$tool >/dev/null || { echo "install-sync: no $$tool on PATH"; exit 1; }; done; \
-	test -x "$$(dirname "$$(command -v cargo)")/rustup" || { echo "install-sync: $$(command -v cargo) is not rustup's cargo; put ~/.cargo/bin first on PATH"; exit 1; }; \
-	path=$$(for tool in $(SYNC_TOOLS); do dirname "$$(command -v $$tool)"; done | awk '!seen[$$0]++' | paste -sd: -):/usr/bin:/bin; \
+	@path=$$(scripts/job_path.sh $(SYNC_TOOLS)):/usr/bin:/bin || { echo "install-sync: no PATH for the job"; exit 1; }; \
 	mkdir -p "$(AGENCY_RUNTIME_DIR)/bin" "$(dir $(SYNC_PLIST))" || exit 1; \
 	install -S -m 0755 scripts/sync_agency_tools.sh scripts/restart_stale_daemons.sh scripts/run_on_release.sh \
 		scripts/team_db.sh scripts/stop_launchd_job.sh "$(AGENCY_RUNTIME_DIR)/bin/" || exit 1; \
@@ -156,17 +162,20 @@ install-team-db: ## Install the team Postgres server's script + launchd job (Hom
 # staged first; only then is a loaded job booted out (which waits for the
 # daemon to drain its runs), the staged copies renamed into place and the job
 # bootstrapped. PATH is the directories of the tools a run uses, as this shell
-# resolves them. An agent's agent.env must carry the daemon settings (PORT and
+# resolves them (scripts/job_path.sh), the pinned toolchains first: rustup's
+# cargo (its rustc honours a repo's rust-toolchain.toml) and pyenv's python3
+# come before /usr/local/bin, where Homebrew's newer rustc and its python3
+# (no yaml) are, or a run's make builds and tests with the wrong ones (12/04,
+# Agency#1103). An agent's agent.env must carry the daemon settings (PORT and
 # the rest).
 AGENT ?=
-DAEMON_TOOLS := claude op gh git python3 uv make docker cargo node
+DAEMON_TOOLS := cargo python3 claude op gh git uv make docker node
 DAEMON_AGENT = $(if $(filter $(AGENT),$(AGENTS)),$(AGENT),$(error AGENT must be one of $(AGENTS)))
 install-daemon: ## Install + (re)load an agent's daemon: AGENT=patch
 	@grep -q '^PORT=' workspaces/$(DAEMON_AGENT)/agent.env || { echo "install-daemon: workspaces/$(AGENT)/agent.env has no daemon settings (PORT)"; exit 1; }
 	@$(call check-job-bash,install-daemon)
 	@test -x "$(AGENCY_RUNTIME_DIR)/current/agency/agency" || { echo "install-daemon: no agency in $(AGENCY_RUNTIME_DIR)/current; run make install-sync and let the sync install a release"; exit 1; }
-	@for tool in $(DAEMON_TOOLS); do command -v $$tool >/dev/null || { echo "install-daemon: no $$tool on PATH"; exit 1; }; done; \
-	path=$$(for tool in $(DAEMON_TOOLS); do dirname "$$(command -v $$tool)"; done | awk '!seen[$$0]++' | paste -sd: -):/usr/bin:/bin:/usr/sbin:/sbin; \
+	@path=$$(scripts/job_path.sh $(DAEMON_TOOLS)):/usr/bin:/bin:/usr/sbin:/sbin || { echo "install-daemon: no PATH for the job"; exit 1; }; \
 	label="com.sc0red.agency-$(AGENT)"; plist="$(HOME)/Library/LaunchAgents/$$label.plist"; domain="gui/$$(id -u)"; \
 	ws="$(AGENCY_RUNTIME_DIR)/workspaces"; stage="$$ws/.staging-$(AGENT)"; new="$$plist.new"; \
 	trap 'rm -rf "$$new" "$$stage"' EXIT; \
