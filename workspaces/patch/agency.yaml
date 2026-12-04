@@ -32,8 +32,10 @@
 # key (BOARD_GITHUB_APP_ID, BOARD_GITHUB_APP_PRIVATE_KEY in op-bindings.json)
 # never reach the run. A stage that runs make declares `reads:`, the repos a
 # card's repo builds against (agency-tools' make needs SC0RED/Agency's
-# contracts/): git and `agency github-token --repo` get each a token of its
-# own that can only read it, so the run still writes only the card's repo.
+# contracts/; Agency's resolves its agency-tools partner and fetches
+# winston-agency's contract gate), once (&build_reads) for every such stage:
+# git and `agency github-token --repo` get each a token of its own that can
+# only read it, so the run still writes only the card's repo.
 #
 # Concurrency (MAX_CONCURRENT_RUNS) is a daemon setting, not a workspace one;
 # it lives in agent.env beside this file.
@@ -154,7 +156,8 @@ routing:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
           permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:read,checks:read,statuses:read,metadata:read
-          reads:
+          reads: &build_reads
+            SC0RED/Agency: [SC0RED/agency-tools, SC0RED/winston-agency]
             SC0RED/agency-tools: [SC0RED/Agency]
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 12600
@@ -181,8 +184,7 @@ routing:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
           permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:read,checks:read,statuses:read,metadata:read
-          reads:
-            SC0RED/agency-tools: [SC0RED/Agency]
+          reads: *build_reads
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 9000
         singleFlightFailClosed: true
@@ -207,8 +209,7 @@ routing:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
           permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:read,checks:read,statuses:read,metadata:read
-          reads:
-            SC0RED/agency-tools: [SC0RED/Agency]
+          reads: *build_reads
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 12600
         singleFlightFailClosed: true

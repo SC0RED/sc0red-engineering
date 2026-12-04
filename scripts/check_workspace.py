@@ -26,6 +26,10 @@ Neither knows what this team's design promises, so this checks that:
   that token has no Projects permission, so only the board tools move cards;
   Scarlett's has no contents write, so she cannot push, and Patch's has no
   statuses write;
+- a stage whose template runs make (make-verified) declares BUILD_READS as
+  its githubRunToken reads: the repos each card repo's make reads besides
+  itself, so its git and gh get a read-only token for each and write only
+  the card's repo;
 - a stage template that runs gh says to call it as
   `GH_TOKEN=$("$AGENCY_BINARY" github-token) gh ...`: Agency gives a stage
   run's gh no token and an empty config, so a plain gh has no credential;
@@ -156,7 +160,18 @@ NON_BOARD_TOOLS = {
 }
 # Scarlett runs as the user that can read her App key, so she never executes
 # a PR's code: her workspace never names the make recorder.
-NEVER_RUNS_PR_CODE = {"scarlett": "make-verified"}
+MAKE_RECORDER = "make-verified"
+NEVER_RUNS_PR_CODE = {"scarlett": MAKE_RECORDER}
+#: The repos a card repo's `make` reads besides itself (githubRunToken
+#: `reads:`, card repo to the repos it reads). agency-tools' make needs
+#: SC0RED/Agency's contracts/. Agency's resolves and installs its agency-tools
+#: partner (test-tools) and fetches winston-agency's contract gate
+#: (test-runtime-assets); without them every Agency card blocked on make
+#: (12/04, Agency#1103).
+BUILD_READS = {
+    "SC0RED/Agency": ["SC0RED/agency-tools", "SC0RED/winston-agency"],
+    "SC0RED/agency-tools": ["SC0RED/Agency"],
+}
 SHARED_PREFIX = "shared/"
 # Both daemons run the Agency, agency-tools and contracts the box runs, as
 # scripts/sync_agency_tools.sh installs them on this Mac (never a dev checkout).
@@ -209,6 +224,17 @@ def check_run_token_gh(agent, ws, rule_name, template, findings):
     text = open(path, encoding="utf-8").read()
     if GH_COMMAND.search(text) and RUN_TOKEN_GH not in text:
         findings.append(f"{agent}/{rule_name}: {template} runs gh but never says to call it as `{RUN_TOKEN_GH} ...`")
+
+
+def check_build_reads(agent, ws, rule, findings):
+    """A stage that runs make reads what each card repo's make builds against."""
+    path = os.path.join(ws, rule.get("messageTemplate") or "")
+    if not os.path.isfile(path) or MAKE_RECORDER not in open(path, encoding="utf-8").read():
+        return
+    reads = (rule.get("githubRunToken") or {}).get("reads") or {}
+    if {repo: sorted(read) for repo, read in reads.items()} != {repo: sorted(read) for repo, read in BUILD_READS.items()}:
+        findings.append(f"{agent}/{rule.get('name', '?')}: runs make, but githubRunToken reads is {reads!r}, "
+                        f"expected {BUILD_READS!r}")
 
 
 def check_template(agent, ws, rule_name, template, cited, findings):
@@ -270,6 +296,7 @@ def check_agent(agent, ws, cited, findings):
                 findings.append(f"{agent}/{name}: runTimeoutSecs must be a positive integer, got {timeout!r}")
             check_single_flight(agent, name, rule, stages[stage], findings)
             check_run_token(agent, name, rule, findings)
+            check_build_reads(agent, ws, rule, findings)
             pinned = ALLOWLIST.get((agent, stage))
             granted = tool_names(rule.get("tools"))
             outside = [t for t in granted if not t.startswith(BOARD)]
@@ -629,6 +656,8 @@ def self_test(repo_root):
             {"module.python": POST_REVIEW}), "only Scarlett posts her status"),
         ("post review off code-review", "scarlett", lambda c: internal(c, "plan-review")["tools"].append(
             {"module.python": POST_REVIEW}), "the pinned set is ['agency_tools.github.issue_create'"),
+        ("make without build reads", "patch", lambda c: internal(c, "code-review")["githubRunToken"].__setitem__(
+            "reads", {"SC0RED/agency-tools": ["SC0RED/Agency"]}), "runs make, but githubRunToken reads"),
         ("code-review without post review", "scarlett", lambda c: internal(c, "code-review").__setitem__(
             "tools", [t for t in internal(c, "code-review")["tools"] if t.get("module.python") != POST_REVIEW]),
          "'agency_tools.scarlett.post_review']"),
