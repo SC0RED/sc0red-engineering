@@ -155,7 +155,7 @@ routing:
         githubRunToken:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
-          permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:read,checks:read,statuses:read,metadata:read
+          permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:write,checks:read,statuses:read,metadata:read
           reads: &build_reads
             SC0RED/Agency: [SC0RED/agency-tools, SC0RED/winston-agency]
             SC0RED/agency-tools: [SC0RED/Agency]
@@ -183,7 +183,7 @@ routing:
         githubRunToken:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
-          permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:read,checks:read,statuses:read,metadata:read
+          permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:write,checks:read,statuses:read,metadata:read
           reads: *build_reads
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 9000
@@ -208,7 +208,7 @@ routing:
         githubRunToken:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
-          permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:read,checks:read,statuses:read,metadata:read
+          permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:write,checks:read,statuses:read,metadata:read
           reads: *build_reads
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 12600
