@@ -46,7 +46,10 @@ in five seconds.
 Every PR body uses these sections in this order. Sections marked *(conditional)*
 appear only when they apply.
 
-1. **`Closes <issue_url>`** — first line, when an issue exists.
+1. **`Refs <issue_url>`** — first line, when an issue exists. Never `Closes`
+   or `Fixes`: a closing keyword sets off GitHub's own project automation,
+   which moves the issue's card when the PR opens and again when it merges,
+   off the path the board's agents move it along (see shipping.md).
 2. **Problem** — the type-specific opening (below). Plain language, one
    paragraph. The reader learns what was wrong here and nowhere else.
 3. **Approach** — what changes, in plain English first, then the files. This is
@@ -134,7 +137,7 @@ it advances.
 
 > **Title:** Stop asking parents for codes they already sent
 >
-> Closes https://github.com/SC0RED/winston-agency/issues/832
+> Refs https://github.com/SC0RED/winston-agency/issues/832
 >
 > **Problem:** A parent was asked to send diagnosis codes they had already
 > provided, minutes after we emailed them their superbill. Two of our billing
