@@ -18,7 +18,7 @@ Neither knows what this team's design promises, so this checks that:
 - every swept stage's stall_minutes outlasts its rule's runTimeoutSecs plus
   queue wait, so the sweep never counts a live run as stalled;
 - the runner per agent (Patch claude-cli, Scarlett codex);
-- MAX_CONCURRENT_RUNS in agent.env (Patch 3, Scarlett 3) equals the agent's
+- MAX_CONCURRENT_RUNS in agent.env (Patch 2, Scarlett 2) equals the agent's
   run slots summed over every swept board (the sweep counts slots per board);
 - every stage rule declares githubRunToken, so each run gets a token minted
   for its card's repo as the agent's own App (BOARD_GITHUB_APP_ID and
@@ -100,7 +100,7 @@ ALLOWLIST = {
 }
 
 RUNNER = {"patch": "claude-cli", "scarlett": "codex"}
-CONCURRENCY = {"patch": 3, "scarlett": 3}
+CONCURRENCY = {"patch": 2, "scarlett": 2}
 BOARD_CHECK_CRON = "*/2 * * * *"
 # board.sweep's default; a stage's stall window must outlast its run timeout
 # plus time queued behind a full slot.

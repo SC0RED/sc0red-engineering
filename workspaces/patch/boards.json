@@ -52,6 +52,6 @@
       },
       "Hotfix": { "agent": "patch", "task_type": "hotfix", "stall_minutes": 300 }
     },
-    "slots": { "patch": 2, "scarlett": 2 }
+    "slots": { "patch": 1, "scarlett": 1 }
   }
 }
