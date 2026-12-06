@@ -80,10 +80,11 @@ board_check_events() {
     AND route_id = 'schedule/board-check' AND ts >= '$1' AND ts < '$2'"
 }
 
-# A board-check event stamped at or after $2, written to the database.
+# $3 board-check events (default 1) stamped at or after $2, written to the
+# database.
 wait_written() {
   local deadline=$((SECONDS + WAIT_SECS))
-  until [ "$(board_check_events "$2" 'infinity')" -gt 0 ]; do
+  until [ "$(board_check_events "$2" 'infinity')" -ge "${3:-1}" ]; do
     [ "$SECONDS" -lt "$deadline" ] || fail "$1: no board-check event written since $2 within ${WAIT_SECS}s"
     sleep 5
   done
@@ -125,7 +126,6 @@ until tail -c "+$((offset + 1))" "$log" | grep '"schedule stopped in preRun' >/d
   sleep 5
 done
 pass "postgres outage: a board check fired with the database down"
-up=$(utc_now)
 trap - EXIT
 start_team_db || fail "postgres outage: the team database did not start again"
 wait_postgres "postgres outage"
@@ -135,12 +135,13 @@ wait_healthy "postgres outage"
 pass "postgres outage: daemon kept running (pid $before)"
 # The outage's event is written when the next insert drains the buffer,
 # stamped with the drain's time (Agency inserts buffered rows anew), so the
-# proof is the drain in the log, an empty buffer and the rows since $up.
-wait_written "postgres outage" "$up"
+# proof is the drain in the log, an empty buffer and two rows since $down:
+# the drained one and the insert that drained it. They land a second or two
+# apart, so the wait is for both.
+wait_written "postgres outage" "$down" 2
 tail -c "+$((offset + 1))" "$log" | grep '"events: drained buffer rows after recovery"' >/dev/null \
   || fail "postgres outage: the daemon never drained its events buffer"
 [ ! -s "$RUNTIME/$agent/events-buffer.jsonl" ] || fail "postgres outage: events left in the buffer"
-[ "$(board_check_events "$down" 'infinity')" -ge 2 ] || fail "postgres outage: the buffered event is not in the database"
 pass "postgres outage: the event buffered while down was written"
 
 # 3. launchd reload.
