@@ -13,7 +13,10 @@
      0 while there is no cluster yet, and team_db.sh starts the job once it
      has made one. A stop is a fast shutdown:
      the launcher turns launchd's SIGTERM into Postgres's SIGINT, well inside
-     the 60 s launchd allows before SIGKILL. -->
+     the 60 s launchd allows before SIGKILL.
+     LC_ALL is set because a launchd job has no locale, and without one
+     Postgres on macOS exits at startup ("postmaster became multithreaded
+     during startup"). C is the cluster's own locale (team_db.sh's initdb). -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
@@ -30,6 +33,8 @@
   <dict>
     <key>AGENCY_RUNTIME_DIR</key>
     <string>@RUNTIME@</string>
+    <key>LC_ALL</key>
+    <string>C</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
