@@ -126,6 +126,11 @@ routing:
         messageTemplate: templates/plan.md
         deliverable: action
         risk: low
+        # Plans run on Fable; every other stage on the runner's model above. A
+        # wrong plan wastes the build behind it, and plan runs are short, so
+        # the stronger model is spent where judgment pays (owner, 12/07: a
+        # trial, measured by Scarlett's first-round plan approvals).
+        model: claude-fable-5-2
         runTimeoutSecs: 2700
         githubRunToken:
           appIdSecret: BOARD_GITHUB_APP_ID
