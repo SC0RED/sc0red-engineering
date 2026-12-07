@@ -60,6 +60,12 @@ High-risk work could introduce significant unpredictability. High-risk work:
 5. Has low test coverage in the affected code
 6. Has high blast radius (many consumers of the changed symbols)
 
+### High Risk is broken down
+
+A High Risk issue is not built as it stands, whatever its points (owner, 2026-12-07: "high risk issues should be broken down"). The planner splits it into sub-issues that each rate Medium Risk or lower: the groundwork that takes the risk out first (coverage for the untested code, the refactor, the reversible half of a migration, the spike), then the intended change on top of it. The ways to reduce risk under each example below are the usual cuts. As with the ceiling rule, the split applies without a person approving it, and each sub-issue is planned and reviewed on its own.
+
+A sub-issue that builds on groundwork is rated as the work will stand once that groundwork has shipped, and its plan names the groundwork as what it waits for. A piece that still rates High when it is planned is split again. Only when no split lowers the risk, such as one irreversible step that cannot be staged, does the issue stop for the owner, with one question that says what makes it High and what the planner recommends.
+
 ### Examples of High-Risk Work
 
 **Introducing unfamiliar architecture.** The codebase has no precedent for what you're about to do. Ways to reduce the risk:
