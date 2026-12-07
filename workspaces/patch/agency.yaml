@@ -33,7 +33,8 @@
 # never reach the run. A stage that runs make declares `reads:`, the repos a
 # card's repo builds against (agency-tools' make needs SC0RED/Agency's
 # contracts/; Agency's resolves its agency-tools partner and fetches
-# winston-agency's contract gate), once (&build_reads) for every such stage:
+# winston-agency's contract gate; winston-agency's scripts/ci_deps.py fetches
+# Agency development and agency-tools main), once (&build_reads) for every such stage:
 # git and `agency github-token --repo` get each a token of its own that can
 # only read it, so the run still writes only the card's repo.
 #
@@ -159,6 +160,7 @@ routing:
           reads: &build_reads
             SC0RED/Agency: [SC0RED/agency-tools, SC0RED/winston-agency]
             SC0RED/agency-tools: [SC0RED/Agency]
+            SC0RED/winston-agency: [SC0RED/Agency, SC0RED/agency-tools]
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 12600
         singleFlightFailClosed: true

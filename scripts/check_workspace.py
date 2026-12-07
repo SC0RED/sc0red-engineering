@@ -167,10 +167,13 @@ NEVER_RUNS_PR_CODE = {"scarlett": MAKE_RECORDER}
 #: SC0RED/Agency's contracts/. Agency's resolves and installs its agency-tools
 #: partner (test-tools) and fetches winston-agency's contract gate
 #: (test-runtime-assets); without them every Agency card blocked on make
-#: (12/04, Agency#1103).
+#: (12/04, Agency#1103). winston-agency's make (scripts/ci_deps.py) fetches
+#: Agency development and agency-tools main; without them every Winston card
+#: blocked on make (12/07, winston-agency#2129).
 BUILD_READS = {
     "SC0RED/Agency": ["SC0RED/agency-tools", "SC0RED/winston-agency"],
     "SC0RED/agency-tools": ["SC0RED/Agency"],
+    "SC0RED/winston-agency": ["SC0RED/Agency", "SC0RED/agency-tools"],
 }
 SHARED_PREFIX = "shared/"
 # Both daemons run the Agency, agency-tools and contracts the box runs, as
