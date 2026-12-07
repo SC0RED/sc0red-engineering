@@ -4,7 +4,7 @@ Task-specific specialization of the canonical sections in `writing-great-issues-
 
 Tasks are technical work that isn't a user-facing feature and isn't a bug — refactors, infrastructure, devex, debt cleanup, dependency upgrades, perf work without a specific user-reported symptom. The motivating force is engineering, not product. The body / plan comment uses these sections in this order.
 
-1. **Estimation** — Risk / Intensity / SP / Velocity Impact, top of the body.
+1. **Estimation** — Risk / Intensity / SP / Velocity, top of the body.
 2. **Motivating Cost** — what cost is this paying down, or what capability is it unlocking? Specific. *"This file has 8 active bugs traced to its 600-line god-method"* is a reason. *"It's old"* is not. Tasks tempt vague framing — push for a concrete cost.
 3. **Scope** — what's in, what's explicitly out. Tasks attract scope creep more than any other issue type. Every "while I was in here" idea is either explicitly excluded or filed as a follow-up.
 4. **Current State** — the existing shape, honestly described. For refactors, show the divergence being collapsed (with file paths). For dependency upgrades, the current version + any deprecated APIs in use. For infra work, what's broken or missing today.
@@ -22,7 +22,7 @@ Tasks are technical work that isn't a user-facing feature and isn't a bug — re
 
 ## Worked Example
 
-> **Estimation:** Risk: Low · Intensity: Low · SP: 2 · Velocity Impact: Weak Positive
+> **Estimation:** Risk: Low · Intensity: Low · SP: 2 · Velocity: Weak Positive
 >
 > **Motivating Cost:** CSV upload progress bar stalls at ~90% for 30–60 seconds on 500-row uploads. Users think the upload failed and retry, causing duplicates. Confirmed via 6 support tickets in the last quarter and CloudWatch traces showing T+45s last-row completion vs. T+102s `batch_end` completion.
 >

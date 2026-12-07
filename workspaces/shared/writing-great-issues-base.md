@@ -9,7 +9,7 @@ That changes the design priorities. Optimize for:
 - **Signal density.** Every section earns its place. Don't pad sections to "show you considered" something — silence is fine.
 - **Explicit references.** *"`target-list-store.service.ts:142`"*, *"the existing `OperationProgressHub` pattern"*, *"SPE-1997"* — never *"the usual approach"* or *"like we did before."* Agents can't infer; humans skim past it.
 - **Predictable structure.** Sections appear in a fixed order with the same names. An agent reading this ticket can locate the diagnosis or the acceptance criteria deterministically.
-- **Estimation at the top.** Risk / Intensity / SP / Velocity Impact lead the body. A reader (agent or human) decides how to engage with the ticket based on its size before reading anything else.
+- **Estimation at the top.** Risk / Intensity / SP / Velocity lead the body. A reader (agent or human) decides how to engage with the ticket based on its size before reading anything else.
 
 Two consequences for titles and comment openings carry over from any reader-first doc:
 
@@ -63,7 +63,7 @@ The headline is one sentence. The supporting paragraphs that follow can be as lo
 
 Every issue body and plan comment uses the same ordered spine:
 
-1. **Estimation** — Risk / Intensity / SP / Velocity Impact, top of the body.
+1. **Estimation** — Risk / Intensity / SP / Velocity, top of the body.
 2. **Problem** — what's broken (bug), what user need (feature), or what engineering cost (task). User terms, not developer terms.
 3. **Reproduction or Current State** — bug: exact steps + environment + how it was detected; feature/task: what exists today.
 4. **Diagnosis or Technical Landscape** — bug: root cause traced to file:line with evidence; feature/task: the components and patterns this fits into.
@@ -160,6 +160,6 @@ Before moving to Plan Review, three quick checks on the artifact:
 
 1. **5-second test on the title.** Read it cold. Could a teammate unfamiliar with parent context describe in plain English what the work is, in five seconds? If not, rewrite.
 2. **Headline test on paragraph 1.** First sentence alone should answer "what is being proposed / what changed / what's blocking." If you started with *"I picked this up because…"* or *"Per the protocol…"*, move the headline up.
-3. **Estimation visible at the top?** Risk / Intensity / SP / Velocity Impact appear before any prose. If they're buried, move them up.
+3. **Estimation visible at the top?** Risk / Intensity / SP / Velocity appear before any prose. If they're buried, move them up.
 
 Beyond those, the discipline applied during planning (evidence-first investigation, the review checks, scope boundaries, estimation) is what determines whether the plan is right. The self-check verifies the *artifact* communicates that work — not whether the work happened.

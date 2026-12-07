@@ -4,7 +4,7 @@ Feature-specific specialization of the canonical sections in `writing-great-issu
 
 Stories carry user-facing intent. The planning emphasis is requirements clarity and architectural fit, not root-cause investigation. The body / plan comment uses these sections in this order. Sections marked *(conditional)* appear only when applicable.
 
-1. **Estimation** — Risk / Intensity / SP / Velocity Impact, top of the body.
+1. **Estimation** — Risk / Intensity / SP / Velocity, top of the body.
 2. **Job to be Done** — *When [context], the user wants to [motivation], so they can [outcome].* Names the actor and the desired outcome, not the implementation. Include before/after screenshots or sketches when relevant.
 3. **Scope** — what's in, what's explicitly out. Be specific about boundaries — adjacent features that are NOT being touched, edge cases that are NOT being handled in this iteration.
 4. **Current State** — what exists today, what workaround the user uses, which adjacent features this interacts with. Grounds the implementation in reality.
@@ -20,7 +20,7 @@ Stories carry user-facing intent. The planning emphasis is requirements clarity 
 
 > **Title:** Add Has Contacts filter to Evaluate toolbar
 >
-> **Estimation:** Risk: Low · Intensity: Medium · SP: 5 · Velocity Impact: Weak Positive
+> **Estimation:** Risk: Low · Intensity: Medium · SP: 5 · Velocity: Weak Positive
 >
 > **Job to be Done:** *When evaluating a target list of 500+ companies, the user wants to filter to companies that have contacts, so they can focus outreach on reachable companies.*
 >

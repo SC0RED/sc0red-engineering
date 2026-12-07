@@ -243,18 +243,18 @@ Each project has its own Business Value guide. Winston's, with the owner rulings
 
 |               | Description                                                                                                                                       | Examples                                                                                                                                                       |
 | :------------ | :------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **High**      | "Must have" features — required for the product to be considered functional by clients. Must ship regardless of velocity impact.                  | Foundational features like the ability to generate Insights. Security work that blocks customer trust. Technical stories that block must-have features.        |
+| **High**      | "Must have" features — required for the product to be considered functional by clients. Must ship regardless of Velocity.                  | Foundational features like the ability to generate Insights. Security work that blocks customer trust. Technical stories that block must-have features.        |
 | **Medium**    | "Should have" features — important for serving clients, but the product is functional without them.                                               | Features that meet customer expectations, like returning Insights in a preferred file format.                                                                  |
 | **Low**       | "Could have" features — not essential, not time-sensitive, but would improve user satisfaction.                                                   | Enhancements users don't expect, like showing detailed errors about why a batch job failed.                                                                     |
-| **None**      | Not tied to business value — purely technical work. May still be prioritized when velocity impact is strong.                                       | Internal tooling, refactors of test infrastructure, observability work.                                                                                        |
+| **None**      | Not tied to business value — purely technical work. May still be prioritized when its Velocity is strong.                                       | Internal tooling, refactors of test infrastructure, observability work.                                                                                        |
 
 Business Value is a snapshot in time. Groom it regularly — what was hot last quarter may not matter today.
 
 ---
 
-# Velocity Impact
+# Velocity
 
-Velocity Impact measures how much this work affects *future* throughput. Engineers own this score — Product doesn't set it.
+Velocity measures how much this work affects *future* throughput. Engineers own this score — Product doesn't set it.
 
 The unit isn't *"developer days saved"* — it's *"drag removed from future work."* Same concept, actor-neutral phrasing.
 
@@ -267,7 +267,7 @@ The unit isn't *"developer days saved"* — it's *"drag removed from future work
 
 ## Development Priority — the prioritization grid
 
-Combining Business Value with Velocity Impact gives an ordering for what to work on next. Highest-priority first.
+Combining Business Value with Velocity gives an ordering for what to work on next. Highest-priority first.
 
 |            | Strong Positive | Weak Positive | Neutral | Negative |
 | :--------: | :-------------: | :-----------: | :-----: | :------: |
@@ -283,20 +283,20 @@ Go after the highest-priority tier first (P-21), then the next (P-13), and so on
 # Separation of Concerns
 
 - **Product** sets **Business Value** — interprets customer inputs, user research, market analysis.
-- **Engineers** (or Patch) set **Intensity**, **Risk**, **Velocity Impact** — these are properties of the work as observed by whoever will do it.
+- **Engineers** (or Patch) set **Intensity**, **Risk**, **Velocity** — these are properties of the work as observed by whoever will do it.
 
-Engineers don't set Business Value. Product doesn't set Velocity Impact. The cross-check happens at the grooming sessions.
+Engineers don't set Business Value. Product doesn't set Velocity. The cross-check happens at the grooming sessions.
 
 ---
 
 # Grooming
 
-All four dimensions (Risk, Intensity, Business Value, Velocity Impact) can shift over time:
+All four dimensions (Risk, Intensity, Business Value, Velocity) can shift over time:
 
 - **Risk** decreases as the codebase matures and coverage improves.
 - **Intensity** decreases as precedent accumulates — the first instance of a pattern is High Intensity; the tenth is Low.
 - **Business Value** shifts with product strategy.
-- **Velocity Impact** shifts as the infrastructure changes — something that was high-leverage last quarter may have already been solved.
+- **Velocity** shifts as the infrastructure changes — something that was high-leverage last quarter may have already been solved.
 
 Groom weekly (every two weeks at worst). Rescore the Risk Pool first; backlog grooming is less urgent but still necessary — backlog items age poorly.
 
