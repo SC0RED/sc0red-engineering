@@ -1,0 +1,112 @@
+# Scarlett on the NeuroBloom team (agent id scarlett-neurobloom): the reviewer
+# of patch-neurobloom's plans and pull requests, a daemon of her own. She never
+# writes code, edits a plan, or moves a card other than through the one board
+# tool her stage allows.
+#
+# How work reaches her: patch-neurobloom's board check (agency_tools.board.sweep)
+# dispatches her stages with runtime.dispatch_task to this daemon. Each arrives
+# as a routing.internal task whose taskType names the stage. She has no
+# schedule and no providers.
+#
+# Runner: Codex. Her declared tools reach her through the Codex tool bridge in
+# Agency, which gives `codex exec` the same agency-tools MCP server Claude runs
+# get, limited to the rule's allowlist. Every Codex run's shell writes only in
+# its run directory, has no network and holds no credential, so she reads
+# GitHub, clones code (scarlett.checkout) and runs Astra
+# (scarlett.astra_review) only through these tools, which run outside it.
+#
+# Her run token comes from each stage rule's githubRunToken: the daemon signs
+# the run a claim for the card's repo, and her GitHub tools get a fresh
+# sc0red-scarlett token from it (her shell has no network, so only the tools
+# use it). It has no Projects and no contents write permission: she moves no
+# card outside her board tools and pushes nothing. Her daemon binds
+# BOARD_GITHUB_APP_ID and BOARD_GITHUB_APP_PRIVATE_KEY to her own App.
+#
+# Separation of duties: Scarlett runs as her own macOS user with her own
+# 1Password service account, the only one that can read the sc0red-scarlett
+# App key. Her code review posts `scarlett/review/<base>` through
+# agency_tools.scarlett.post_review, which runs the gate's own
+# `scarlett-review` hook (engineering-standards gate/), never by hand.
+#
+# Concurrency (MAX_CONCURRENT_RUNS 1) lives in agent.env beside this file. Her
+# SOUL, IDENTITY, avatar and templates are the reviewer role's
+# (workspaces/roles/reviewer/), which the install lays under this directory.
+
+# Shared discipline: engineering-standards' shared/, vendored unedited into
+# workspaces/shared/ and cited as {{system-doc:shared/<file>}}.
+systemDocRoots:
+  - ..
+
+requireIntent: true
+
+runner:
+  type: codex
+
+routing:
+  internal:
+    rules:
+      # Plan Review. One verdict on Patch's plan. approve moves the card to
+      # Ready for Development for Patch; changes_requested sends it back to
+      # Plan; a second one blocks it for the owner only on a likely finding,
+      # otherwise it lands as an approval (board.post_verdict decides which).
+      - name: plan-review
+        condition:
+          equals: { field: taskType, value: plan-review }
+        messageTemplate: templates/plan-review.md
+        deliverable: decision
+        risk: low
+        runTimeoutSecs: 1800
+        githubRunToken:
+          appIdSecret: BOARD_GITHUB_APP_ID
+          appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
+          permissions: contents:read,pull_requests:read,issues:write,actions:read,checks:read,statuses:read,metadata:read
+        singleFlightKey: '{{ repo }}#{{ issue }}'
+        singleFlightTtlSecs: 3600
+        singleFlightFailClosed: true
+        identity:
+          soul: true
+        tools:
+          - module.python: agency_tools.board.read
+          - module.python: agency_tools.board.post_verdict
+          - module.python: agency_tools.board.block
+          - module.python: agency_tools.github.issue_view
+          - module.python: agency_tools.github.issue_create
+          - module.python: agency_tools.scarlett.checkout
+
+      # Code Review. Read-only: she reads the diff in a read-only clone of the
+      # head (scarlett.checkout), runs Astra on it (scarlett.astra_review), and
+      # reads GitHub's CI results for the head. She never executes the PR's code, since she runs
+      # as the user that can read her App key. On CI green and Astra "merge"
+      # scarlett.post_review (the gate's scarlett-review hook, refused for any
+      # other agent) posts scarlett/review/<base>, the status that lets the PR
+      # merge. A failed required check posts neither a status nor a block:
+      # she comments on the PR naming the check and ends the run. A CI-green
+      # head that Astra does not pass gives board.block, for the owner.
+      - name: code-review
+        condition:
+          equals: { field: taskType, value: code-review }
+        messageTemplate: templates/code-review.md
+        deliverable: decision
+        risk: medium
+        runTimeoutSecs: 5400
+        githubRunToken:
+          appIdSecret: BOARD_GITHUB_APP_ID
+          appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
+          permissions: contents:read,pull_requests:read,issues:write,actions:read,checks:read,statuses:read,metadata:read
+        singleFlightKey: '{{ repo }}#{{ issue }}'
+        singleFlightTtlSecs: 7200
+        singleFlightFailClosed: true
+        identity:
+          soul: true
+        tools:
+          - module.python: agency_tools.board.read
+          - module.python: agency_tools.board.block
+          - module.python: agency_tools.github.issue_view
+          - module.python: agency_tools.github.pr_view
+          - module.python: agency_tools.github.pr_check_runs
+          - module.python: agency_tools.github.job_steps
+          - module.python: agency_tools.github.commit_statuses
+          - module.python: agency_tools.github.pr_comment
+          - module.python: agency_tools.scarlett.checkout
+          - module.python: agency_tools.scarlett.astra_review
+          - module.python: agency_tools.scarlett.post_review

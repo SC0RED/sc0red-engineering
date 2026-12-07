@@ -27,7 +27,9 @@
 # agency_tools.scarlett.post_review, which runs the gate's own
 # `scarlett-review` hook (engineering-standards gate/), never by hand.
 #
-# Concurrency (MAX_CONCURRENT_RUNS 1) lives in agent.env beside this file.
+# Concurrency (MAX_CONCURRENT_RUNS 1) lives in agent.env beside this file. Her
+# SOUL, IDENTITY, avatar and templates are the reviewer role's
+# (workspaces/roles/reviewer/), which the install lays under this directory.
 
 # Shared discipline: engineering-standards' shared/, vendored unedited into
 # workspaces/shared/ and cited as {{system-doc:shared/<file>}}.

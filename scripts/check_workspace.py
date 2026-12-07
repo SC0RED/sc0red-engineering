@@ -1,56 +1,71 @@
 #!/usr/bin/env python3
-"""Structural gate for the Patch and Scarlett workspaces.
+"""Structural gate for the engineering teams' workspaces.
+
+An agent is a directory under workspaces/ holding an agent.env, whose
+AGENCY_AGENT_ROLE (builder or reviewer) says which rules below apply to it;
+its workspace is that directory laid over workspaces/roles/<role>/ (SOUL,
+IDENTITY, avatar, templates), as the install stages it. A team is a builder,
+the boards in its boards.json, and the one reviewer those boards name. No
+agent's name is written in this file.
 
 The Agency loader (`agency validate-workspace`) checks that a workspace boots;
 agency-tools' validate_workspace.py checks that every tool reference resolves.
-Neither knows what this team's design promises, so this checks that:
+Neither knows what this design promises, so this checks that:
 
 - every stage rule is a routing.internal rule with a positive runTimeoutSecs
   (a run that hangs must end as failed, so the board check can restart it);
-- every stage rule's tool allowlist is exactly the pinned set for that stage,
-  so no stage can make a card move it doesn't own, and nothing outside
-  agency_tools.board.* can touch the board;
+- every stage rule's tool allowlist is exactly the pinned set for that role
+  and stage, so no stage can make a card move it doesn't own, and nothing
+  outside agency_tools.board.* can touch the board;
 - no rule anywhere (stage, schedule or preRun) reaches a tool that could move a
   card except through agency_tools.board.*;
 - each schedule rule ends its preRun in predicate.always_stop and grants no
-  tools, so no LLM run is ever queued for it, and the board check runs
-  board.sweep every two minutes;
+  tools, so no LLM run is ever queued for it, and each builder's board check
+  runs board.sweep every two minutes; a reviewer has no schedule;
 - every swept stage's stall_minutes outlasts its rule's runTimeoutSecs plus
   queue wait, so the sweep never counts a live run as stalled;
-- the runner per agent (Patch claude-cli, Scarlett codex);
-- MAX_CONCURRENT_RUNS in agent.env (Patch 2, Scarlett 2) equals the agent's
-  run slots summed over every swept board (the sweep counts slots per board);
+- the runner per role (builder claude-cli, reviewer codex);
+- MAX_CONCURRENT_RUNS in each agent.env equals the agent's run slots summed
+  over its team's swept boards (the sweep counts slots per board);
 - every stage rule declares githubRunToken, so each run gets a token minted
   for its card's repo as the agent's own App (BOARD_GITHUB_APP_ID and
   BOARD_GITHUB_APP_PRIVATE_KEY, which each daemon binds to its own App), and
   that token has no Projects permission, so only the board tools move cards;
-  Scarlett's has no contents write, so she cannot push, and Patch's has no
-  statuses write;
-- a stage whose template runs make (make-verified) declares BUILD_READS as
-  its githubRunToken reads: the repos each card repo's make reads besides
-  itself, so its git and gh get a read-only token for each and write only
-  the card's repo;
+  a reviewer's has no contents write, so she cannot push, and a builder's has
+  no statuses write;
+- a stage whose template runs make (make-verified) declares as its
+  githubRunToken reads exactly BUILD_READS' entries for the repos on its
+  team's boards: the repos each card repo's make reads besides itself, so
+  its git and gh get a read-only token for each and write only the card's
+  repo;
 - a stage template that runs gh says to call it as
   `GH_TOKEN=$("$AGENCY_BINARY" github-token) gh ...`: Agency gives a stage
   run's gh no token and an empty config, so a plain gh has no credential;
 - each agent.env points AGENCY_TOOLS_ROOT, AGENCY_PYTHON_BINARY and
   AGENCY_CONTRACTS_DIR at the release scripts/sync_agency_tools.sh installs,
-  so both daemons run the agency-tools and contracts the box runs;
-- the tools outside agency_tools.board.* a stage holds are pinned per stage
-  (only Scarlett's stages hold any: the GitHub reads, scarlett.checkout and
-  scarlett.astra_review her credential-free Codex shell cannot do itself);
-  only her code-review stage holds scarlett.post_review, and only her
-  workspace names it or scarlett-review, the hook it runs to post her
-  status with her App key, so Patch never runs it;
+  so every daemon runs the agency-tools and contracts the box runs;
+- the tools outside agency_tools.board.* a stage holds are pinned per role
+  and stage (only a reviewer's stages hold any: the GitHub reads,
+  scarlett.checkout and scarlett.astra_review her credential-free Codex shell
+  cannot do itself); only her code-review stage holds scarlett.post_review,
+  and only a reviewer's workspace names it or scarlett-review, the hook it
+  runs to post her status with her App key, so a builder never runs it; a
+  reviewer's workspace never names make-verified, so she never runs a PR's
+  code;
 - one routing.internal rule per stage, each running at most one job per card
   (singleFlightKey '{{ repo }}#{{ issue }}', fail closed, a lock TTL that
-  outlasts runTimeoutSecs plus queue wait), and each agent.env names its own
-  Redis database in REDIS_URL;
-- Code Review dispatches Patch as the author and Scarlett as the reviewer,
-  whose status counts only from the sc0red-scarlett App;
-- each board.sweep step names a board in Patch's boards.json (the one config
-  the sweep and the card tools read), every board there is swept, and a board
-  with a Hotfix stage names a production_branch for each repo;
+  outlasts runTimeoutSecs plus queue wait);
+- every daemon has a Redis database (REDIS_URL) and a PORT of its own, and
+  its AGENCY_API_BASE_URL and AGENCY_LISTENER_URL are that port on loopback;
+- no board name, project or repo is under two builders; each builder's boards
+  name exactly one reviewer, no reviewer serves two builders, and
+  AGENCY_AGENT_URLS in both their agent.env files is exactly the two of them
+  on their ports;
+- Code Review dispatches the team's builder as the author and its reviewer as
+  the reviewer, whose status counts only from the sc0red-scarlett App;
+- each board.sweep step names a board in its builder's boards.json (the one
+  config the sweep and the card tools read), every board there is swept, and
+  a board with a Hotfix stage names a production_branch for each repo;
 - every column a board sweep dispatches maps to a stage that has a rule, and
   Ready for Development is never a stage column (an approved plan lands there;
   the sweep only claims them out of it);
@@ -83,24 +98,29 @@ import yaml
 BOARD = "agency_tools.board."
 ALWAYS_STOP = "agency_tools.predicate.always_stop"
 SWEEP = "agency_tools.board.sweep"
-# The board config the sweep and the card tools read, in Patch's workspace.
+# The board config the sweep and the card tools read, in a builder's workspace.
 BOARDS_FILE = "boards.json"
 HOTFIX_COLUMN = "Hotfix"
 
-# The pinned allowlist per (agent, stage). Changing a stage's authority means
+# An agent's role, declared once in its agent.env. Every table below is keyed
+# by role, and workspaces/roles/<role>/ holds what the role's agents share.
+ROLE_KEY = "AGENCY_AGENT_ROLE"
+BUILDER, REVIEWER = "builder", "reviewer"
+ROLES_DIR = "roles"
+
+# The pinned allowlist per (role, stage). Changing a stage's authority means
 # changing this table in the same PR, where review sees it.
 ALLOWLIST = {
-    ("patch", "triage-winston"): {"read", "rate_value", "block"},
-    ("patch", "plan"): {"read", "submit_plan", "propose_split", "block"},
-    ("patch", "build"): {"read", "open_for_review", "block"},
-    ("patch", "code-review"): {"read", "merged", "block"},
-    ("patch", "hotfix"): {"read", "open_for_review", "block"},
-    ("scarlett", "plan-review"): {"read", "post_verdict", "block"},
-    ("scarlett", "code-review"): {"read", "block"},
+    (BUILDER, "triage-winston"): {"read", "rate_value", "block"},
+    (BUILDER, "plan"): {"read", "submit_plan", "propose_split", "block"},
+    (BUILDER, "build"): {"read", "open_for_review", "block"},
+    (BUILDER, "code-review"): {"read", "merged", "block"},
+    (BUILDER, "hotfix"): {"read", "open_for_review", "block"},
+    (REVIEWER, "plan-review"): {"read", "post_verdict", "block"},
+    (REVIEWER, "code-review"): {"read", "block"},
 }
 
-RUNNER = {"patch": "claude-cli", "scarlett": "codex"}
-CONCURRENCY = {"patch": 2, "scarlett": 2}
+RUNNER = {BUILDER: "claude-cli", REVIEWER: "codex"}
 BOARD_CHECK_CRON = "*/2 * * * *"
 # board.sweep's default; a stage's stall window must outlast its run timeout
 # plus time queued behind a full slot.
@@ -110,43 +130,42 @@ QUEUE_WAIT_SECS = 1800
 # registration relies on one writer per card).
 SINGLE_FLIGHT_KEY = "{{ repo }}#{{ issue }}"
 CLAIM_COLUMNS = {"Ready for Development"}
-# Code Review: Patch authors, Scarlett reviews; her status counts only from her App.
+# Code Review: the team's builder authors, its reviewer reviews; her status
+# counts only from the reviewers' App. Every team's reviewer acts as that one
+# App and posts that one status.
 REVIEWED_COLUMN = "Code Review"
-AUTHOR = {"agent": "patch", "task_type": "code-review"}
-REVIEWER = {"agent": "scarlett", "task_type": "code-review", "status_app": "sc0red-scarlett",
-            "status": "scarlett/review"}
+REVIEW_STAGE = "code-review"
+STATUS_APP = "sc0red-scarlett"
+STATUS = "scarlett/review"
 #: The secrets a stage rule's githubRunToken mints its run's token with: the
 #: names the board tools read, which each daemon binds to its own App
-#: (sc0red-patch, sc0red-scarlett), so a run's token is its own agent's.
+#: (sc0red-patch for a builder, sc0red-scarlett for a reviewer), so a run's
+#: token is its own agent's.
 RUN_TOKEN_SECRETS = {"appIdSecret": "BOARD_GITHUB_APP_ID", "appKeySecret": "BOARD_GITHUB_APP_PRIVATE_KEY"}
-# Neither run token may move a card; Scarlett's may not push.
-FORBIDDEN_PERMISSIONS = {
-    "patch": {"organization_projects", "repository_projects"},
-    "scarlett": {"organization_projects", "repository_projects"},
-}
-# Scarlett pushes nothing; Patch posts no status, so scarlett/review/<base>
-# comes only from Scarlett's own run.
+# No run token may move a card.
+FORBIDDEN_PERMISSIONS = {"organization_projects", "repository_projects"}
+# A reviewer pushes nothing; a builder posts no status, so scarlett/review/<base>
+# comes only from a reviewer's own run.
 READ_ONLY_PERMISSIONS = {
-    "scarlett": {"contents": "Scarlett pushes nothing"},
-    "patch": {"statuses": "only Scarlett posts scarlett/review"},
+    REVIEWER: {"contents": "a reviewer pushes nothing"},
+    BUILDER: {"statuses": f"only a reviewer posts {STATUS}"},
 }
-# The tool that posts Scarlett's status with her App key (agency-tools'
-# scarlett.post_review, which runs the gate's scarlett-review hook). Only her
-# workspace may name either.
+# The tool that posts the reviewer's status with her App key (agency-tools'
+# scarlett.post_review, which runs the gate's scarlett-review hook). Only a
+# reviewer's workspace may name either.
 POST_REVIEW = "agency_tools.scarlett.post_review"
 REVIEW_POSTER = "scarlett-review"
 REVIEW_POSTERS = (REVIEW_POSTER, "scarlett_post_review", "scarlett.post_review")
-REVIEW_POSTER_OWNER = "scarlett"
 # The tools outside agency_tools.board.* a stage may hold, pinned per stage.
-# Scarlett's Codex shell has no network and no credential, so she reads
+# A reviewer's Codex shell has no network and no credential, so she reads
 # GitHub, clones code and runs Astra only through these.
 NON_BOARD_TOOLS = {
-    ("scarlett", "plan-review"): {
+    (REVIEWER, "plan-review"): {
         "agency_tools.github.issue_view",
         "agency_tools.github.issue_create",
         "agency_tools.scarlett.checkout",
     },
-    ("scarlett", "code-review"): {
+    (REVIEWER, "code-review"): {
         "agency_tools.github.issue_view",
         "agency_tools.github.pr_view",
         "agency_tools.github.pr_check_runs",
@@ -158,12 +177,12 @@ NON_BOARD_TOOLS = {
         POST_REVIEW,
     },
 }
-# Scarlett runs as the user that can read her App key, so she never executes
+# A reviewer runs as the user that can read her App key, so she never executes
 # a PR's code: her workspace never names the make recorder.
 MAKE_RECORDER = "make-verified"
-NEVER_RUNS_PR_CODE = {"scarlett": MAKE_RECORDER}
 #: The repos a card repo's `make` reads besides itself (githubRunToken
-#: `reads:`, card repo to the repos it reads). agency-tools' make needs
+#: `reads:`, card repo to the repos it reads). A stage that runs make declares
+#: the entries for the repos on its team's boards. agency-tools' make needs
 #: SC0RED/Agency's contracts/. Agency's resolves and installs its agency-tools
 #: partner (test-tools) and fetches winston-agency's contract gate
 #: (test-runtime-assets); without them every Agency card blocked on make
@@ -176,7 +195,7 @@ BUILD_READS = {
     "SC0RED/winston-agency": ["SC0RED/Agency", "SC0RED/agency-tools"],
 }
 SHARED_PREFIX = "shared/"
-# Both daemons run the Agency, agency-tools and contracts the box runs, as
+# Every daemon runs the Agency, agency-tools and contracts the box runs, as
 # scripts/sync_agency_tools.sh installs them on this Mac (never a dev checkout).
 RUNTIME_CURRENT = "/Volumes/SSD/agency-runtime/current"
 RUNTIME_ENV = {
@@ -212,6 +231,41 @@ def read_env(path):
     return values
 
 
+def agent_env(root, agent):
+    return read_env(os.path.join(root, "workspaces", agent, "agent.env"))
+
+
+def agent_roles(root, findings):
+    """Each agent's role: the directories under workspaces/ that hold an
+    agent.env, by the AGENCY_AGENT_ROLE it declares."""
+    roles = {}
+    workspaces = os.path.join(root, "workspaces")
+    for agent in sorted(os.listdir(workspaces)):
+        if not os.path.isfile(os.path.join(workspaces, agent, "agent.env")):
+            continue
+        role = agent_env(root, agent).get(ROLE_KEY)
+        if role in RUNNER:
+            roles[agent] = role
+        else:
+            findings.append(f"{agent}: agent.env {ROLE_KEY} is {role!r}, expected one of {sorted(RUNNER)}")
+    return roles
+
+
+def workspace_dirs(root, agent, role):
+    """The directories the install lays into an agent's workspace, the one
+    that wins first: its own, then its role's."""
+    return (os.path.join(root, "workspaces", agent), os.path.join(root, "workspaces", ROLES_DIR, role))
+
+
+def workspace_file(ws, relative):
+    """The file the staged workspace holds at a relative path, or None."""
+    for directory in ws:
+        path = os.path.join(directory, relative or "")
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 #: How a stage run calls gh: its claim buys the token on each call (Agency's
 #: `agency github-token`). Agency gives gh no GH_TOKEN and an empty config,
 #: so a plain `gh` there has no credential.
@@ -221,28 +275,30 @@ GH_COMMAND = re.compile(r"`gh\s")
 
 def check_run_token_gh(agent, ws, rule_name, template, findings):
     """A stage template that runs gh tells the run to call it with its run token."""
-    path = os.path.join(ws, template or "")
-    if not os.path.isfile(path):
+    path = workspace_file(ws, template)
+    if path is None:
         return
     text = open(path, encoding="utf-8").read()
     if GH_COMMAND.search(text) and RUN_TOKEN_GH not in text:
         findings.append(f"{agent}/{rule_name}: {template} runs gh but never says to call it as `{RUN_TOKEN_GH} ...`")
 
 
-def check_build_reads(agent, ws, rule, findings):
-    """A stage that runs make reads what each card repo's make builds against."""
-    path = os.path.join(ws, rule.get("messageTemplate") or "")
-    if not os.path.isfile(path) or MAKE_RECORDER not in open(path, encoding="utf-8").read():
+def check_build_reads(agent, ws, rule, repos, findings):
+    """A stage that runs make reads what the make of each repo on its team's
+    boards builds against."""
+    path = workspace_file(ws, rule.get("messageTemplate"))
+    if path is None or MAKE_RECORDER not in open(path, encoding="utf-8").read():
         return
     reads = (rule.get("githubRunToken") or {}).get("reads") or {}
-    if {repo: sorted(read) for repo, read in reads.items()} != {repo: sorted(read) for repo, read in BUILD_READS.items()}:
+    expected = {repo: read for repo, read in BUILD_READS.items() if repo in repos}
+    if {repo: sorted(read) for repo, read in reads.items()} != {repo: sorted(read) for repo, read in expected.items()}:
         findings.append(f"{agent}/{rule.get('name', '?')}: runs make, but githubRunToken reads is {reads!r}, "
-                        f"expected {BUILD_READS!r}")
+                        f"expected {expected!r}")
 
 
 def check_template(agent, ws, rule_name, template, cited, findings):
-    path = os.path.join(ws, template or "")
-    if not template or not os.path.isfile(path):
+    path = workspace_file(ws, template)
+    if path is None:
         findings.append(f"{agent}/{rule_name}: messageTemplate {template!r} does not exist")
         return
     text = open(path, encoding="utf-8").read()
@@ -252,25 +308,28 @@ def check_template(agent, ws, rule_name, template, cited, findings):
     # beside it (workspaces/shared/ for a shared/ path). A shared/ doc must
     # resolve only in the vendored copy: a workspace-local one would load
     # first and skip the drift check (check_vendored rejects it).
+    beside = os.path.dirname(ws[0])
     for doc in SYSTEM_DOC.findall(text):
         cited.add(doc)
         if doc.startswith(SHARED_PREFIX):
-            if not os.path.isfile(os.path.join(os.path.dirname(ws), doc)):
+            if not os.path.isfile(os.path.join(beside, doc)):
                 findings.append(f"{agent}/{rule_name}: {{{{system-doc:{doc}}}}} is not vendored in workspaces/{doc}")
-        elif not (os.path.isfile(os.path.join(ws, doc)) or os.path.isfile(os.path.join(os.path.dirname(ws), doc))):
+        elif not (workspace_file(ws, doc) or os.path.isfile(os.path.join(beside, doc))):
             findings.append(f"{agent}/{rule_name}: {{{{system-doc:{doc}}}}} resolves neither in the workspace "
                             f"nor in workspaces/{doc}")
 
 
-def check_agent(agent, ws, cited, findings):
-    config_path = os.path.join(ws, "agency.yaml")
+def check_agent(agent, role, ws, repos, cited, findings):
+    """One agent's rules and daemon settings, by its role. `repos` are the
+    repos on its team's boards. Returns its stages' run timeouts."""
+    config_path = os.path.join(ws[0], "agency.yaml")
     if not os.path.isfile(config_path):
         findings.append(f"{agent}: {config_path} missing")
         return {}
     config = yaml.safe_load(open(config_path, encoding="utf-8")) or {}
     runner = (config.get("runner") or {}).get("type")
-    if runner != RUNNER[agent]:
-        findings.append(f"{agent}: runner.type is {runner!r}, expected {RUNNER[agent]!r}")
+    if runner != RUNNER[role]:
+        findings.append(f"{agent}: runner.type is {runner!r}, expected {RUNNER[role]!r}")
     if not config.get("requireIntent"):
         findings.append(f"{agent}: requireIntent must be true")
     if config.get("systemDocRoots") != [".."]:
@@ -298,17 +357,18 @@ def check_agent(agent, ws, cited, findings):
             if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout <= 0:
                 findings.append(f"{agent}/{name}: runTimeoutSecs must be a positive integer, got {timeout!r}")
             check_single_flight(agent, name, rule, stages[stage], findings)
-            check_run_token(agent, name, rule, findings)
-            check_build_reads(agent, ws, rule, findings)
-            pinned = ALLOWLIST.get((agent, stage))
+            check_run_token(agent, role, name, rule, findings)
+            check_build_reads(agent, ws, rule, repos, findings)
+            pinned = ALLOWLIST.get((role, stage))
             granted = tool_names(rule.get("tools"))
             outside = [t for t in granted if not t.startswith(BOARD)]
-            extras = NON_BOARD_TOOLS.get((agent, stage), set())
+            extras = NON_BOARD_TOOLS.get((role, stage), set())
             if set(outside) != extras:
                 findings.append(f"{agent}/{name}: tools outside {BOARD}* are {sorted(outside)}; "
                                 f"the pinned set is {sorted(extras)}")
             if pinned is None:
-                findings.append(f"{agent}/{name}: stage {stage!r} has no pinned allowlist in check_workspace.py")
+                findings.append(f"{agent}/{name}: stage {stage!r} has no pinned allowlist for a {role} in "
+                                f"check_workspace.py")
             else:
                 actual = {t[len(BOARD):] for t in granted if t.startswith(BOARD)}
                 if actual != pinned or len(granted) != len(set(granted)):
@@ -318,10 +378,6 @@ def check_agent(agent, ws, cited, findings):
                 findings.append(f"{agent}/{name}: stage rules take no preRun")
             check_template(agent, ws, name, rule.get("messageTemplate"), cited, findings)
             check_run_token_gh(agent, ws, name, rule.get("messageTemplate"), findings)
-
-    for (pinned_agent, pinned_stage) in ALLOWLIST:
-        if pinned_agent == agent and pinned_stage not in stages:
-            findings.append(f"{agent}: no routing.internal rule for stage {pinned_stage!r}")
 
     schedule_rules = ((routing.get("schedule") or {}).get("rules")) or []
     for rule in schedule_rules:
@@ -340,23 +396,20 @@ def check_agent(agent, ws, cited, findings):
                 findings.append(f"{agent}/{name}: preRun tool {tool} is outside {BOARD}*")
         check_template(agent, ws, name, rule.get("messageTemplate"), cited, findings)
 
-    if agent == "patch":
+    if role == BUILDER:
         board_check = [r for r in schedule_rules if r.get("name") == "board-check"]
         if not board_check:
-            findings.append("patch: no board-check schedule rule")
+            findings.append(f"{agent}: no board-check schedule rule")
         else:
             rule = board_check[0]
             if rule.get("cron") != BOARD_CHECK_CRON:
-                findings.append(f"patch/board-check: cron is {rule.get('cron')!r}, expected {BOARD_CHECK_CRON!r}")
+                findings.append(f"{agent}/board-check: cron is {rule.get('cron')!r}, expected {BOARD_CHECK_CRON!r}")
             if not any(step.get("tool") == SWEEP for step in rule.get("preRun") or []):
-                findings.append(f"patch/board-check: preRun never calls {SWEEP}")
+                findings.append(f"{agent}/board-check: preRun never calls {SWEEP}")
     elif schedule_rules:
-        findings.append(f"{agent}: has schedule rules; only Patch runs the board check")
+        findings.append(f"{agent}: has schedule rules; only a builder runs the board check")
 
-    env = read_env(os.path.join(ws, "agent.env"))
-    runs = env.get("MAX_CONCURRENT_RUNS")
-    if runs != str(CONCURRENCY[agent]):
-        findings.append(f"{agent}: agent.env MAX_CONCURRENT_RUNS is {runs!r}, expected {CONCURRENCY[agent]}")
+    env = read_env(os.path.join(ws[0], "agent.env"))
     if not env.get("BOARD_NOTIFY_LOGIN"):
         findings.append(f"{agent}: agent.env has no BOARD_NOTIFY_LOGIN, so a block would mention nobody")
     if env.get("AGENCY_AGENT_ID") != agent:
@@ -370,11 +423,29 @@ def check_agent(agent, ws, cited, findings):
         findings.append(f"{agent}: agent.env REDIS_URL must be redis://127.0.0.1:6379/<db> (db 0-15, no "
                         f"leading zeros), the agent's own database, got {redis!r}; the single-flight "
                         f"locks live there")
-    check_review_poster(agent, ws, findings)
+    for key in ("AGENCY_API_BASE_URL", "AGENCY_LISTENER_URL"):
+        if env.get(key) != daemon_url(env):
+            findings.append(f"{agent}: agent.env {key} is {env.get(key)!r}, expected {daemon_url(env)!r} "
+                            f"(its PORT on loopback)")
+    check_review_poster(agent, role, ws, findings)
     return stages
 
 
-#: Both daemons use the Mac's one local Redis, spelled one way, so two
+def daemon_url(env):
+    """Where the daemon an agent.env configures listens: its PORT on loopback."""
+    return f"http://127.0.0.1:{env.get('PORT')}"
+
+
+def agent_urls(env):
+    """The agent → URL map an agent.env's AGENCY_AGENT_URLS holds (JSON, in
+    the single quotes the launcher's bash needs), or None when it is not JSON."""
+    try:
+        return json.loads((env.get("AGENCY_AGENT_URLS") or "").strip("'"))
+    except ValueError:
+        return None
+
+
+#: Every daemon uses the Mac's one local Redis, spelled one way, so two
 #: agents' URLs name the same database exactly when their db numbers match.
 REDIS_URL_FORM = re.compile(r"redis://127\.0\.0\.1:6379/(0|[1-9][0-9]?)")
 
@@ -408,10 +479,10 @@ def check_single_flight(agent, name, rule, timeout, findings):
                         f"{QUEUE_WAIT_SECS}s of queue wait ({floor}), or the lock lapses under a live run")
 
 
-def check_run_token(agent, name, rule, findings):
+def check_run_token(agent, role, name, rule, findings):
     """A stage run's GitHub access is its rule's githubRunToken: a token
     minted per run for the card's repo, as the agent's own App, with no
-    permission that could move a card (or, for Scarlett, push)."""
+    permission that could move a card (or, for a reviewer, push)."""
     where = f"{agent}/{name}"
     token = rule.get("githubRunToken")
     if not isinstance(token, dict):
@@ -432,59 +503,155 @@ def check_run_token(agent, name, rule, findings):
             findings.append(f"{where}: githubRunToken permission {item.strip()!r} is not name:read|write")
             continue
         permissions[permission] = level
-    for permission in sorted(set(permissions) & FORBIDDEN_PERMISSIONS[agent]):
+    for permission in sorted(set(permissions) & FORBIDDEN_PERMISSIONS):
         findings.append(f"{where}: run token has {permission}; only the board tools may move a card")
-    for permission, reason in sorted(READ_ONLY_PERMISSIONS.get(agent, {}).items()):
+    for permission, reason in sorted(READ_ONLY_PERMISSIONS[role].items()):
         if permissions.get(permission) == "write":
             findings.append(f"{where}: run token has {permission}:write; {reason}")
 
 
-def check_review_poster(agent, ws, findings):
-    """Only Scarlett's workspace names the tool that posts her status: Patch
-    never runs it, so Patch never needs her App key. Scarlett's never names
-    the make recorder, since running a PR's make would run its code as her."""
-    if agent == REVIEW_POSTER_OWNER:
-        forbidden, reason = (NEVER_RUNS_PR_CODE[agent],), "Scarlett never runs a PR's code"
+def check_review_poster(agent, role, ws, findings):
+    """Only a reviewer's workspace names the tool that posts her status: a
+    builder never runs it, so a builder never needs her App key. A reviewer's
+    never names the make recorder, since running a PR's make would run its
+    code as her."""
+    if role == REVIEWER:
+        forbidden, reason = (MAKE_RECORDER,), "a reviewer never runs a PR's code"
     else:
-        forbidden, reason = REVIEW_POSTERS, "only Scarlett posts her status"
-    for dirpath, _, files in os.walk(ws):
-        for file in sorted(files):
-            path = os.path.join(dirpath, file)
-            try:
-                text = open(path, encoding="utf-8").read()
-            except (UnicodeDecodeError, OSError):
-                continue
-            for name in forbidden:
-                if name in text:
-                    findings.append(
-                        f"{agent}: {os.path.relpath(path, os.path.dirname(ws))} names {name}; {reason}")
+        forbidden, reason = REVIEW_POSTERS, "only a reviewer posts her status"
+    for directory in ws:
+        for dirpath, _, files in os.walk(directory):
+            for file in sorted(files):
+                path = os.path.join(dirpath, file)
+                try:
+                    text = open(path, encoding="utf-8").read()
+                except (UnicodeDecodeError, OSError):
+                    continue
+                for name in forbidden:
+                    if name in text:
+                        findings.append(
+                            f"{agent}: {os.path.relpath(path, os.path.dirname(ws[0]))} names {name}; {reason}")
 
 
-def board_config(root):
-    """Patch's boards.json: each board's name to its config, the one file the
-    sweep and the card tools read."""
-    path = os.path.join(root, "workspaces", "patch", BOARDS_FILE)
+def board_config(root, builder):
+    """A builder's boards.json: each board's name to its config, the one file
+    its sweep and the card tools read."""
+    path = os.path.join(root, "workspaces", builder, BOARDS_FILE)
     try:
         boards = json.load(open(path, encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        return None, f"boards: cannot read workspaces/patch/{BOARDS_FILE}: {exc}"
+        return None, f"boards: cannot read workspaces/{builder}/{BOARDS_FILE}: {exc}"
     if not isinstance(boards, dict) or not all(isinstance(b, dict) for b in boards.values()):
-        return None, f"boards: workspaces/patch/{BOARDS_FILE} must map each board's name to its config"
+        return None, f"boards: workspaces/{builder}/{BOARDS_FILE} must map each board's name to its config"
     return boards, None
 
 
-def sweep_boards(root, findings):
-    """Each board.sweep step in Patch's schedule, with the config its `board`
-    name resolves to in boards.json."""
+def named_agents(boards):
+    """Every agent a builder's boards dispatch a stage to."""
+    named = set()
+    for board in boards.values():
+        for entries in (board.get("stages") or {}).values():
+            if isinstance(entries, dict):
+                named.add(entries.get("agent"))
+                if isinstance(entries.get("reviewer"), dict):
+                    named.add(entries["reviewer"].get("agent"))
+    return named
+
+
+def board_repos(boards):
+    return {entry.get("repo") if isinstance(entry, dict) else entry
+            for board in boards.values() for entry in board.get("repos") or []}
+
+
+def load_teams(root, roles, findings):
+    """Each builder's team: the boards in its boards.json (None when it
+    cannot be read) and the one reviewer they name (None unless they name
+    exactly one)."""
+    teams = {}
+    for builder in (agent for agent, role in roles.items() if role == BUILDER):
+        boards, error = board_config(root, builder)
+        reviewer = None
+        if error:
+            findings.append(error)
+        else:
+            others = named_agents(boards) - {builder}
+            if len(others) == 1 and roles.get(next(iter(others))) == REVIEWER:
+                reviewer = next(iter(others))
+            else:
+                findings.append(f"boards: {builder}'s boards must name exactly one reviewer besides {builder}, "
+                                f"got {sorted(map(str, others))}")
+        teams[builder] = {"boards": boards, "reviewer": reviewer}
+    return teams
+
+
+def check_agents(root, cited, findings):
+    """Every agent's own checks. Returns each agent's role, each builder's
+    team, and each agent's stage timeouts."""
+    roles = agent_roles(root, findings)
+    teams = load_teams(root, roles, findings)
+    stages = {}
+    for agent, role in roles.items():
+        repos = set()
+        for builder, team in teams.items():
+            if agent in (builder, team["reviewer"]):
+                repos |= board_repos(team["boards"] or {})
+        stages[agent] = check_agent(agent, role, workspace_dirs(root, agent, role), repos, cited, findings)
+    return roles, teams, stages
+
+
+def check_teams(teams, envs, findings):
+    """The daemons share one Mac and the teams share nothing else: a Redis
+    database and a port per daemon, a board, project and repo under one
+    builder only, a reviewer per builder, and each team's two daemons knowing
+    exactly each other. `envs` is every agent's agent.env."""
+    # Agency's Redis keys (the run-concurrency gate, single-flight locks) are
+    # not namespaced by agent: two agents on one database share them.
+    redis = {agent: env.get("REDIS_URL") for agent, env in envs.items()}
+    databases = [redis_database(url) for url in redis.values()]
+    if None not in databases and len(set(databases)) != len(databases):
+        findings.append(f"agent.env: REDIS_URL must name a different database per agent, got {redis}")
+    ports = {agent: env.get("PORT") for agent, env in envs.items()}
+    if len(set(ports.values())) != len(ports):
+        findings.append(f"agent.env: PORT must be a different port per agent, got {ports}")
+    # Two sweeps over one card would each claim and dispatch it.
+    for kind, values in (
+        ("board", lambda boards: set(boards)),
+        ("project", lambda boards: {str(board.get("project")) for board in boards.values()}),
+        ("repo", lambda boards: {str(repo) for repo in board_repos(boards)}),
+    ):
+        owners = {}
+        for builder, team in teams.items():
+            for value in values(team["boards"] or {}):
+                owners.setdefault(value, []).append(builder)
+        for value, builders in sorted(owners.items()):
+            if len(builders) > 1:
+                findings.append(f"boards: {kind} {value!r} is under two builders ({', '.join(builders)}); "
+                                f"each belongs to one team")
+    reviewers = [team["reviewer"] for team in teams.values() if team["reviewer"]]
+    for reviewer in sorted(set(reviewers)):
+        if reviewers.count(reviewer) > 1:
+            findings.append(f"boards: {reviewer} serves two builders "
+                            f"({', '.join(b for b, t in teams.items() if t['reviewer'] == reviewer)}); "
+                            f"each team has a reviewer of its own")
+    for builder, team in teams.items():
+        if not team["reviewer"]:
+            continue
+        members = (builder, team["reviewer"])
+        want = {agent: daemon_url(envs[agent]) for agent in members}
+        for agent in members:
+            if agent_urls(envs[agent]) != want:
+                findings.append(f"{agent}: agent.env AGENCY_AGENT_URLS is {envs[agent].get('AGENCY_AGENT_URLS')!r}, "
+                                f"expected exactly its team on their ports, {want!r}")
+
+
+def sweep_boards(root, builder, boards, findings):
+    """Each board.sweep step in a builder's schedule, with the config its
+    `board` name resolves to in the builder's boards.json."""
     try:
-        with open(os.path.join(root, "workspaces", "patch", "agency.yaml"), encoding="utf-8") as handle:
+        with open(os.path.join(root, "workspaces", builder, "agency.yaml"), encoding="utf-8") as handle:
             config = yaml.safe_load(handle) or {}
     except OSError:
         return []  # check_agent already reported the missing agency.yaml
-    boards, error = board_config(root)
-    if error:
-        findings.append(error)
-        return []
     swept = []
     for rule in ((config.get("routing") or {}).get("schedule") or {}).get("rules") or []:
         for step in rule.get("preRun") or []:
@@ -492,24 +659,34 @@ def sweep_boards(root, findings):
                 continue
             name = (step.get("args") or {}).get("board")
             if not isinstance(name, str) or name not in boards:
-                findings.append(f"boards/{step.get('name', '?')}: board must name a board in {BOARDS_FILE} "
-                                f"({sorted(boards)}), got {name!r}")
+                findings.append(f"boards/{step.get('name', '?')}: board must name a board in {builder}'s "
+                                f"{BOARDS_FILE} ({sorted(boards)}), got {name!r}")
                 continue
             swept.append((name, boards[name]))
     for name in sorted(set(boards) - {n for n, _ in swept}):
-        findings.append(f"boards/{name}: in {BOARDS_FILE} but no board.sweep step sweeps it")
+        findings.append(f"boards/{name}: in {builder}'s {BOARDS_FILE} but no board.sweep step sweeps it")
     return swept
 
 
-def check_boards(root, stages_by_agent, findings):
-    boards = sweep_boards(root, findings)
-    if not boards and not any(f.startswith("boards") for f in findings):
-        findings.append("boards: no board.sweep step sweeps any board")
-    for agent, expected in CONCURRENCY.items():
+def check_boards(root, builder, team, stages_by_agent, envs, findings):
+    """One team's boards, as its builder's schedule sweeps them."""
+    if team["boards"] is None:
+        return  # load_teams already reported the unreadable boards.json
+    found = []
+    boards = sweep_boards(root, builder, team["boards"], found)
+    if not boards and not found:
+        found.append(f"boards: no board.sweep step of {builder}'s sweeps any board")
+    findings.extend(found)
+    author = {"agent": builder, "task_type": REVIEW_STAGE}
+    expected_reviewer = {"agent": team["reviewer"], "task_type": REVIEW_STAGE, "status_app": STATUS_APP,
+                         "status": STATUS}
+    for agent in filter(None, (builder, team["reviewer"])):
         slots = [(board.get("slots") or {}).get(agent) for _, board in boards]
-        if boards and (not all(type(s) is int and s > 0 for s in slots) or sum(slots) != expected):
-            findings.append(f"boards: slots.{agent} over the swept boards is {slots!r}, must sum to "
-                            f"{expected} (MAX_CONCURRENT_RUNS in agent.env)")
+        runs = envs[agent].get("MAX_CONCURRENT_RUNS")
+        if boards and (not all(type(s) is int and s > 0 for s in slots) or str(sum(slots)) != runs):
+            findings.append(f"boards: slots.{agent} over {builder}'s swept boards is {slots!r}; each must be a "
+                            f"positive integer and they must sum to MAX_CONCURRENT_RUNS in {agent}'s "
+                            f"agent.env ({runs!r})")
     for name, board in boards:
         if HOTFIX_COLUMN in (board.get("stages") or {}):
             for entry in board.get("repos") or []:
@@ -523,7 +700,7 @@ def check_boards(root, stages_by_agent, findings):
             findings.append(f"boards/{name}: lists no repos")
         if REVIEWED_COLUMN not in (board.get("stages") or {}):
             findings.append(f"boards/{name}: no {REVIEWED_COLUMN} stage, so no PR on it gets "
-                            f"Scarlett's review")
+                            f"the reviewer's review")
         for column, entries in (board.get("stages") or {}).items():
             if column in CLAIM_COLUMNS:
                 findings.append(f"boards/{name}: {column} is a claim column, never a stage column")
@@ -533,12 +710,13 @@ def check_boards(root, stages_by_agent, findings):
                 continue
             reviewer = entries.get("reviewer")
             if column == REVIEWED_COLUMN:
-                author = {k: entries.get(k) for k in AUTHOR}
-                if author != AUTHOR:
-                    findings.append(f"boards/{name}/{column}: the author must be {AUTHOR}, got {author}")
-                if not isinstance(reviewer, dict) or {k: reviewer.get(k, "scarlett/review" if k == "status" else None)
-                                                      for k in REVIEWER} != REVIEWER:
-                    findings.append(f"boards/{name}/{column}: the reviewer must be {REVIEWER}, got {reviewer!r}")
+                actual = {k: entries.get(k) for k in author}
+                if actual != author:
+                    findings.append(f"boards/{name}/{column}: the author must be {author}, got {actual}")
+                if not isinstance(reviewer, dict) or {k: reviewer.get(k, STATUS if k == "status" else None)
+                                                      for k in expected_reviewer} != expected_reviewer:
+                    findings.append(f"boards/{name}/{column}: the reviewer must be {expected_reviewer}, "
+                                    f"got {reviewer!r}")
             elif reviewer is not None:
                 findings.append(f"boards/{name}/{column}: only {REVIEWED_COLUMN} has a reviewer")
             runs = [entries] + ([reviewer] if isinstance(reviewer, dict) else [])
@@ -556,16 +734,16 @@ def check_boards(root, stages_by_agent, findings):
                                 f"runTimeoutSecs {longest} plus {QUEUE_WAIT_SECS}s of queue wait")
 
 
-def check_vendored(root, cited, upstream, findings):
+def check_vendored(root, roles, cited, upstream, findings):
     """workspaces/shared/ holds exactly the shared/ docs the templates cite,
     each unedited from engineering-standards (checked when upstream is given).
-    No workspace holds its own shared/: the runtime would load that copy first,
-    and it is not the one compared with engineering-standards."""
-    for agent in RUNNER:
-        local = os.path.join(root, "workspaces", agent, "shared")
-        if os.path.lexists(local):
-            findings.append(f"shared: workspaces/{agent}/shared/ shadows the vendored workspaces/shared/ at "
-                            f"runtime; remove it")
+    No workspace holds its own shared/, in the agent's directory or its
+    role's: the runtime would load that copy first, and it is not the one
+    compared with engineering-standards."""
+    for directory in sorted({d for agent, role in roles.items() for d in workspace_dirs(root, agent, role)}):
+        if os.path.lexists(os.path.join(directory, "shared")):
+            findings.append(f"shared: {os.path.relpath(directory, root)}/shared/ shadows the vendored "
+                            f"workspaces/shared/ at runtime; remove it")
     vendored_dir = os.path.join(root, "workspaces", "shared")
     vendored = set()
     if os.path.isdir(vendored_dir):
@@ -587,19 +765,13 @@ def check_vendored(root, cited, upstream, findings):
 
 def run(root, upstream):
     findings = []
-    stages = {}
     cited = set()
-    for agent in RUNNER:
-        stages[agent] = check_agent(agent, os.path.join(root, "workspaces", agent), cited, findings)
-    # Agency's Redis keys (the run-concurrency gate, single-flight locks) are
-    # not namespaced by agent: two agents on one database share them.
-    redis = {agent: read_env(os.path.join(root, "workspaces", agent, "agent.env")).get("REDIS_URL")
-             for agent in RUNNER}
-    databases = [redis_database(url) for url in redis.values()]
-    if None not in databases and len(set(databases)) != len(databases):
-        findings.append(f"agent.env: REDIS_URL must name a different database per agent, got {redis}")
-    check_boards(root, stages, findings)
-    check_vendored(root, cited, upstream, findings)
+    roles, teams, stages = check_agents(root, cited, findings)
+    envs = {agent: agent_env(root, agent) for agent in roles}
+    check_teams(teams, envs, findings)
+    for builder, team in teams.items():
+        check_boards(root, builder, team, stages, envs, findings)
+    check_vendored(root, roles, cited, upstream, findings)
     return findings
 
 
@@ -611,6 +783,11 @@ def _write(path, text):
         handle.write(text)
 
 
+def _edit_env(root, agent, edit):
+    path = os.path.join(root, "workspaces", agent, "agent.env")
+    _write(path, edit(open(path, encoding="utf-8").read()))
+
+
 def _mutate(root, agent, change):
     path = os.path.join(root, "workspaces", agent, "agency.yaml")
     config = yaml.safe_load(open(path, encoding="utf-8"))
@@ -618,8 +795,8 @@ def _mutate(root, agent, change):
     _write(path, yaml.safe_dump(config, sort_keys=False))
 
 
-def _mutate_boards(root, change):
-    path = os.path.join(root, "workspaces", "patch", BOARDS_FILE)
+def _mutate_boards(root, builder, change):
+    path = os.path.join(root, "workspaces", builder, BOARDS_FILE)
     boards = json.load(open(path, encoding="utf-8"))
     change(boards)
     _write(path, json.dumps(boards, indent=2))
@@ -627,41 +804,54 @@ def _mutate_boards(root, change):
 
 def self_test(repo_root):
     """Each case breaks one promise in a copy of the real workspaces and
-    expects a finding naming it; the unmodified copy must be clean."""
+    expects a finding naming it; the unmodified copy must be clean. The cases
+    break the first team (its builder and reviewer, whatever their names);
+    the cross-team ones set it against the second."""
     def internal(config, stage):
         return next(r for r in config["routing"]["internal"]["rules"] if stage_of(r) == stage)
 
+    teams = load_teams(repo_root, agent_roles(repo_root, []), [])
+    if len(teams) < 2 or not all(team["reviewer"] for team in teams.values()):
+        return [f"the workspaces must hold two whole teams for the cross-team cases, got {teams}"]
+    (builder, team), (other_builder, other_team) = list(teams.items())[:2]
+    reviewer, other_reviewer = team["reviewer"], other_team["reviewer"]
+    builder_templates = os.path.join("workspaces", ROLES_DIR, BUILDER, "templates")
+    reviewer_templates = os.path.join("workspaces", ROLES_DIR, REVIEWER, "templates")
+
+    def set_env(key, value):
+        return lambda text: re.sub(rf"(?m)^{key}=.*$", f"{key}={value}", text)
+
     cases = [
-        ("missing timeout", "patch", lambda c: internal(c, "build").pop("runTimeoutSecs"), "runTimeoutSecs"),
-        ("no single flight", "patch", lambda c: internal(c, "hotfix").pop("singleFlightKey"),
+        ("missing timeout", builder, lambda c: internal(c, "build").pop("runTimeoutSecs"), "runTimeoutSecs"),
+        ("no single flight", builder, lambda c: internal(c, "hotfix").pop("singleFlightKey"),
          "singleFlightKey must be"),
-        ("single flight per repo", "scarlett", lambda c: internal(c, "code-review").__setitem__(
+        ("single flight per repo", reviewer, lambda c: internal(c, "code-review").__setitem__(
             "singleFlightKey", "{{ repo }}"), "singleFlightKey must be"),
-        ("single flight fails open", "patch", lambda c: internal(c, "build").pop("singleFlightFailClosed"),
+        ("single flight fails open", builder, lambda c: internal(c, "build").pop("singleFlightFailClosed"),
          "singleFlightFailClosed must be true"),
-        ("single flight lapses", "patch", lambda c: internal(c, "build").__setitem__(
+        ("single flight lapses", builder, lambda c: internal(c, "build").__setitem__(
             "singleFlightTtlSecs", 600), "singleFlightTtlSecs 600"),
-        ("extra board move", "patch", lambda c: internal(c, "plan")["tools"].append(
+        ("extra board move", builder, lambda c: internal(c, "plan")["tools"].append(
             {"module.python": "agency_tools.board.merged"}), "differs from the pinned"),
-        ("non-board tool", "scarlett", lambda c: internal(c, "plan-review")["tools"].append(
+        ("non-board tool", reviewer, lambda c: internal(c, "plan-review")["tools"].append(
             {"module.python": "agency_tools.github.projects_move"}), "outside agency_tools.board"),
-        ("schedule spawns LLM", "patch", lambda c: c["routing"]["schedule"]["rules"][0]["preRun"].pop(),
+        ("schedule spawns LLM", builder, lambda c: c["routing"]["schedule"]["rules"][0]["preRun"].pop(),
          "must end in"),
-        ("schedule grants tools", "patch", lambda c: c["routing"]["schedule"]["rules"][0].__setitem__(
+        ("schedule grants tools", builder, lambda c: c["routing"]["schedule"]["rules"][0].__setitem__(
             "tools", [{"module.python": "agency_tools.board.block"}]), "grants tools"),
-        ("wrong cadence", "patch", lambda c: c["routing"]["schedule"]["rules"][0].__setitem__(
+        ("wrong cadence", builder, lambda c: c["routing"]["schedule"]["rules"][0].__setitem__(
             "cron", "*/30 * * * *"), "cron is"),
-        ("wrong runner", "scarlett", lambda c: c["runner"].__setitem__("type", "claude-cli"), "runner.type"),
-        ("stage outside internal", "patch", lambda c: c["routing"].__setitem__(
+        ("wrong runner", reviewer, lambda c: c["runner"].__setitem__("type", "claude-cli"), "runner.type"),
+        ("stage outside internal", builder, lambda c: c["routing"].__setitem__(
             "github", {"rules": [copy.deepcopy(internal(c, "build"))]}), "belong in routing.internal"),
-        ("missing stage", "scarlett", lambda c: c["routing"]["internal"]["rules"].pop(), "no routing.internal rule"),
-        ("patch posts review", "patch", lambda c: internal(c, "code-review")["tools"].append(
-            {"module.python": POST_REVIEW}), "only Scarlett posts her status"),
-        ("post review off code-review", "scarlett", lambda c: internal(c, "plan-review")["tools"].append(
+        ("missing stage", reviewer, lambda c: c["routing"]["internal"]["rules"].pop(), "has no rule for stage"),
+        ("patch posts review", builder, lambda c: internal(c, "code-review")["tools"].append(
+            {"module.python": POST_REVIEW}), "only a reviewer posts her status"),
+        ("post review off code-review", reviewer, lambda c: internal(c, "plan-review")["tools"].append(
             {"module.python": POST_REVIEW}), "the pinned set is ['agency_tools.github.issue_create'"),
-        ("make without build reads", "patch", lambda c: internal(c, "code-review")["githubRunToken"].__setitem__(
+        ("make without build reads", builder, lambda c: internal(c, "code-review")["githubRunToken"].__setitem__(
             "reads", {"SC0RED/agency-tools": ["SC0RED/Agency"]}), "runs make, but githubRunToken reads"),
-        ("code-review without post review", "scarlett", lambda c: internal(c, "code-review").__setitem__(
+        ("code-review without post review", reviewer, lambda c: internal(c, "code-review").__setitem__(
             "tools", [t for t in internal(c, "code-review")["tools"] if t.get("module.python") != POST_REVIEW]),
          "'agency_tools.scarlett.post_review']"),
     ]
@@ -681,38 +871,38 @@ def self_test(repo_root):
             if not any(expect in f for f in found):
                 failures.append(f"{label}: expected a finding containing {expect!r}, got {found}")
         # File-level cases.
-        root = os.path.join(scratch, "concurrency")
-        shutil.copytree(base, root)
-        _write(os.path.join(root, "workspaces", "patch", "agent.env"),
-               "AGENCY_AGENT_ID=patch\nMAX_CONCURRENT_RUNS=4\nBOARD_NOTIFY_LOGIN=x\n")
-        if not any("MAX_CONCURRENT_RUNS" in f for f in run(root, None)):
-            failures.append("concurrency: MAX_CONCURRENT_RUNS=4 not flagged")
         root = os.path.join(scratch, "dev-tools-root")
         shutil.copytree(base, root)
-        path = os.path.join(root, "workspaces", "scarlett", "agent.env")
-        env = open(path, encoding="utf-8").read()
-        env = re.sub(r"(?m)^AGENCY_TOOLS_ROOT=.*$", "AGENCY_TOOLS_ROOT=/Volumes/SSD/Code/agency-tools", env)
-        _write(path, env)
-        if not any(f.startswith("scarlett:") and "AGENCY_TOOLS_ROOT" in f for f in run(root, None)):
+        _edit_env(root, reviewer, set_env("AGENCY_TOOLS_ROOT", "/Volumes/SSD/Code/agency-tools"))
+        if not any(f.startswith(f"{reviewer}:") and "AGENCY_TOOLS_ROOT" in f for f in run(root, None)):
             failures.append("dev-tools-root: an agent.env AGENCY_TOOLS_ROOT off the synced release not flagged")
+        builder_env, reviewer_env = agent_env(base, builder), agent_env(base, reviewer)
         for label, agent, edit, expect in [
-            ("no-redis", "patch", lambda text: re.sub(r"(?m)^REDIS_URL=.*\n", "", text), "REDIS_URL must be"),
-            # Scarlett on Patch's database, whichever that is.
-            ("shared-redis", "scarlett", lambda text: re.sub(
-                r"(?m)^REDIS_URL=.*$",
-                "REDIS_URL=" + read_env(os.path.join(base, "workspaces", "patch", "agent.env"))["REDIS_URL"],
-                text), "a different database per agent"),
-            *[(f"redis-spelling-{i}", "scarlett",
-               (lambda url: lambda text: re.sub(r"(?m)^REDIS_URL=.*$", f"REDIS_URL={url}", text))(url),
-               "REDIS_URL must be")
+            ("concurrency", builder, set_env("MAX_CONCURRENT_RUNS", "4"), "MAX_CONCURRENT_RUNS"),
+            ("no-role", builder, lambda text: re.sub(rf"(?m)^{ROLE_KEY}=.*\n", "", text), f"{ROLE_KEY} is None"),
+            ("no-redis", builder, lambda text: re.sub(r"(?m)^REDIS_URL=.*\n", "", text), "REDIS_URL must be"),
+            # The reviewer on her builder's database, whichever that is.
+            ("shared-redis", reviewer, set_env("REDIS_URL", builder_env["REDIS_URL"]),
+             "a different database per agent"),
+            # The other team's builder on this team's database.
+            ("cross-team-redis", other_builder, set_env("REDIS_URL", builder_env["REDIS_URL"]),
+             "a different database per agent"),
+            *[(f"redis-spelling-{i}", reviewer, set_env("REDIS_URL", url), "REDIS_URL must be")
               for i, url in enumerate(["redis://127.0.0.1:6379/01", "redis://localhost:6379/1",
                                        "redis://127.1:6379/1", "redis://127.0.0.1:65536/2",
                                        "redis://127.0.0.1/2", "redis://127.0.0.1:6379/16"])],
+            # The reviewer's daemon moved, whole, onto her builder's port.
+            ("duplicate-port", reviewer, lambda text: text.replace(reviewer_env["PORT"], builder_env["PORT"]),
+             "a different port per agent"),
+            ("port-off-url", reviewer, set_env("PORT", "8899"), "(its PORT on loopback)"),
+            # The other team's daemons added to this builder's map.
+            ("urls-beyond-team", builder, set_env("AGENCY_AGENT_URLS", "'" + json.dumps({
+                **agent_urls(builder_env), **agent_urls(agent_env(base, other_builder))}) + "'"),
+             "exactly its team on their ports"),
         ]:
             root = os.path.join(scratch, label)
             shutil.copytree(base, root)
-            path = os.path.join(root, "workspaces", agent, "agent.env")
-            _write(path, edit(open(path, encoding="utf-8").read()))
+            _edit_env(root, agent, edit)
             found = run(root, None)
             if not any(expect in f for f in found):
                 failures.append(f"{label}: expected a finding containing {expect!r}, got {found}")
@@ -720,7 +910,7 @@ def self_test(repo_root):
             return lambda c: c["routing"]["schedule"]["rules"][0]["preRun"][0]["args"].__setitem__("board", name)
 
         # The board the real schedule sweeps, by whatever name it has.
-        swept = sweep_boards(base, [])
+        swept = sweep_boards(base, builder, team["boards"], [])
         if not swept:
             failures.append("board cases: the unmodified schedule sweeps no board in boards.json")
             swept = [("", {})]
@@ -729,25 +919,35 @@ def self_test(repo_root):
         def no_production(boards):
             boards[name]["repos"][0].pop("production_branch")
 
+        def other_reviewer_everywhere(boards):
+            for column in boards[name]["stages"].values():
+                for entry in (column, column.get("reviewer", {})):
+                    if entry.get("agent") == reviewer:
+                        entry["agent"] = other_reviewer
+
         board_cases = [
-            # (label, change to boards.json (all boards), change to Patch's agency.yaml, expected finding)
+            # (label, change to the builder's boards.json (all boards), change to its agency.yaml,
+            #  expected finding)
             ("claim-column", lambda b: b[name]["stages"].__setitem__(
-                "Ready for Development", {"agent": "patch", "task_type": "build"}), None, "claim column"),
-            ("slots", lambda b: b[name]["slots"].__setitem__("scarlett", 3), None, "slots.scarlett"),
+                "Ready for Development", {"agent": builder, "task_type": "build"}), None, "claim column"),
+            ("slots", lambda b: b[name]["slots"].__setitem__(reviewer, 3), None, f"slots.{reviewer}"),
             ("stall", lambda b: b[name]["stages"]["In Development"].__setitem__("stall_minutes", 60),
              None, "stall_minutes"),
             ("reviewer-app", lambda b: b[name]["stages"]["Code Review"]["reviewer"].__setitem__(
                 "status_app", "sc0red-patch"), None, "the reviewer must be"),
+            # One column sent to the other team's reviewer; then every column.
+            ("second-reviewer", lambda b: b[name]["stages"]["Code Review"]["reviewer"].__setitem__(
+                "agent", other_reviewer), None, "must name exactly one reviewer"),
+            ("other-teams-reviewer", other_reviewer_everywhere, None, f"{other_reviewer} serves two builders"),
             ("stage-list", lambda b: b[name]["stages"].__setitem__(
-                "Code Review", [{"agent": "patch", "task_type": "code-review"}]), None, "one mapping"),
+                "Code Review", [{"agent": builder, "task_type": "code-review"}]), None, "one mapping"),
             ("code-review-stall", lambda b: b[name]["stages"]["Code Review"].__setitem__(
                 "stall_minutes", 140), None, "stall_minutes"),
             ("no-code-review", lambda b: b[name]["stages"].pop("Code Review"), None,
              "no Code Review stage"),
             ("hotfix-without-production", no_production, None, "names no production_branch"),
-            ("unknown-board", None, sweep_arg("no-such-board"), "must name a board in boards.json"),
-            ("inline-board", None, sweep_arg({"project": "neurobloom-lilly/2"}),
-             "must name a board in boards.json"),
+            ("unknown-board", None, sweep_arg("no-such-board"), "board must name a board in"),
+            ("inline-board", None, sweep_arg({"project": "neurobloom-lilly/2"}), "board must name a board in"),
             ("unswept-board", lambda b: b.__setitem__("spare", copy.deepcopy(b[name])), None,
              "no board.sweep step sweeps it"),
         ]
@@ -755,38 +955,46 @@ def self_test(repo_root):
             root = os.path.join(scratch, label)
             shutil.copytree(base, root)
             if boards_change:
-                _mutate_boards(root, boards_change)
+                _mutate_boards(root, builder, boards_change)
             if config_change:
-                _mutate(root, "patch", config_change)
+                _mutate(root, builder, config_change)
             found = run(root, None)
             if not any(expect in f for f in found):
                 failures.append(f"{label}: expected a finding containing {expect!r}, got {found}")
+        # One board (its name, project and repos) in both builders' boards.json.
+        root = os.path.join(scratch, "board-on-two-teams")
+        shutil.copytree(base, root)
+        _mutate_boards(root, other_builder, lambda b: b.__setitem__(name, copy.deepcopy(team["boards"][name])))
+        found = run(root, None)
+        for kind in ("board", "project", "repo"):
+            if not any(f.startswith(f"boards: {kind} ") and "is under two builders" in f for f in found):
+                failures.append(f"board-on-two-teams: a {kind} under two builders not flagged, got {found}")
         root = os.path.join(scratch, "no-boards-file")
         shutil.copytree(base, root)
-        os.remove(os.path.join(root, "workspaces", "patch", BOARDS_FILE))
+        os.remove(os.path.join(root, "workspaces", builder, BOARDS_FILE))
         if not any("cannot read" in f for f in run(root, None)):
             failures.append("no-boards-file: a missing boards.json not flagged")
-        root = os.path.join(scratch, "no-patch-config")
+        root = os.path.join(scratch, "no-builder-config")
         shutil.copytree(base, root)
-        os.remove(os.path.join(root, "workspaces", "patch", "agency.yaml"))
+        os.remove(os.path.join(root, "workspaces", builder, "agency.yaml"))
         try:
             found = run(root, None)
         except OSError as exc:
-            failures.append(f"no-patch-config: raised {exc!r} instead of reporting it")
+            failures.append(f"no-builder-config: raised {exc!r} instead of reporting it")
         else:
-            if not any("patch" in f and "agency.yaml" in f for f in found):
-                failures.append(f"no-patch-config: a missing agency.yaml not flagged, got {found}")
+            if not any(builder in f and "agency.yaml" in f for f in found):
+                failures.append(f"no-builder-config: a missing agency.yaml not flagged, got {found}")
         for label, agent, change, expect in [
-            ("projects-token", "patch",
+            ("projects-token", builder,
              lambda token: token.update(permissions="contents:write,organization_projects:write"),
              "organization_projects"),
-            ("scarlett-push", "scarlett",
+            ("reviewer-push", reviewer,
              lambda token: token.update(permissions="contents:write,issues:write"), "contents:write"),
-            ("patch-statuses", "patch",
+            ("builder-statuses", builder,
              lambda token: token.update(permissions=token["permissions"].replace("statuses:read", "statuses:write")),
              "statuses:write"),
-            ("other-app", "patch", lambda token: token.update(appKeySecret="SCARLETT_APP_KEY"), "appKeySecret"),
-            ("no-run-token", "scarlett", lambda token: token.clear(), "no GitHub access"),
+            ("other-app", builder, lambda token: token.update(appKeySecret="SCARLETT_APP_KEY"), "appKeySecret"),
+            ("no-run-token", reviewer, lambda token: token.clear(), "no GitHub access"),
         ]:
             root = os.path.join(scratch, label)
             shutil.copytree(base, root)
@@ -802,38 +1010,43 @@ def self_test(repo_root):
                 failures.append(f"{label}: a stage rule's githubRunToken change not flagged")
         root = os.path.join(scratch, "intent")
         shutil.copytree(base, root)
-        _write(os.path.join(root, "workspaces", "scarlett", "templates", "plan-review.md"), "no intent\n")
+        _write(os.path.join(root, reviewer_templates, "plan-review.md"), "no intent\n")
         if not any("## Intent" in f for f in run(root, None)):
             failures.append("intent: a template without `## Intent` not flagged")
         root = os.path.join(scratch, "run-token-gh")
         shutil.copytree(base, root)
-        path = os.path.join(root, "workspaces", "patch", "templates", "build.md")
+        path = os.path.join(root, builder_templates, "build.md")
         _write(path, open(path, encoding="utf-8").read().replace(RUN_TOKEN_GH, "gh"))
         if not any("never says to call it" in f for f in run(root, None)):
             failures.append("run-token-gh: a stage template running plain gh not flagged")
-        root = os.path.join(scratch, "patch-poster")
+        root = os.path.join(scratch, "builder-poster")
         shutil.copytree(base, root)
-        path = os.path.join(root, "workspaces", "patch", "templates", "code-review.md")
+        path = os.path.join(root, builder_templates, "code-review.md")
         _write(path, open(path, encoding="utf-8").read() + "\nRun ~/.claude/hooks/" + REVIEW_POSTER + ".\n")
-        if not any(REVIEW_POSTER in f and f.startswith("patch:") for f in run(root, None)):
-            failures.append(f"patch-poster: a Patch template naming {REVIEW_POSTER} not flagged")
-        root = os.path.join(scratch, "scarlett-runs-make")
+        if not any(REVIEW_POSTER in f and f.startswith(f"{builder}:") for f in run(root, None)):
+            failures.append(f"builder-poster: a builder template naming {REVIEW_POSTER} not flagged")
+        root = os.path.join(scratch, "reviewer-runs-make")
         shutil.copytree(base, root)
-        path = os.path.join(root, "workspaces", "scarlett", "templates", "code-review.md")
+        path = os.path.join(root, reviewer_templates, "code-review.md")
         _write(path, open(path, encoding="utf-8").read() + "\nRun ~/.claude/hooks/make-verified.\n")
-        if not any("make-verified" in f and f.startswith("scarlett:") for f in run(root, None)):
-            failures.append("scarlett-runs-make: a Scarlett template running make-verified not flagged")
+        if not any("make-verified" in f and f.startswith(f"{reviewer}:") for f in run(root, None)):
+            failures.append("reviewer-runs-make: a reviewer template running make-verified not flagged")
         root = os.path.join(scratch, "duplicate-stage")
         shutil.copytree(base, root)
-        _mutate(root, "patch", lambda c: c["routing"]["internal"]["rules"].append(
+        _mutate(root, builder, lambda c: c["routing"]["internal"]["rules"].append(
             dict(copy.deepcopy(internal(c, "build")), name="build-again")))
         if not any("second rule for stage" in f for f in run(root, None)):
             failures.append("duplicate-stage: two rules for one stage not flagged")
         root = os.path.join(scratch, "local-shadow")
         shutil.copytree(base, root)
-        _write(os.path.join(root, "workspaces", "patch", "shared", "constitution.md"), "edited\n")
+        _write(os.path.join(root, "workspaces", builder, "shared", "constitution.md"), "edited\n")
         if not any("shadows the vendored" in f for f in run(root, None)):
             failures.append("local-shadow: a workspace-local shared doc not flagged")
+        root = os.path.join(scratch, "role-shadow")
+        shutil.copytree(base, root)
+        _write(os.path.join(root, "workspaces", ROLES_DIR, REVIEWER, "shared", "constitution.md"), "edited\n")
+        if not any("shadows the vendored" in f for f in run(root, None)):
+            failures.append("role-shadow: a role-local shared doc not flagged")
         root = os.path.join(scratch, "unvendored")
         shutil.copytree(base, root)
         os.remove(os.path.join(root, "workspaces", "shared", "constitution.md"))
@@ -865,8 +1078,7 @@ def main():
     args = parser.parse_args()
     if args.cited_shared:
         cited, found = set(), []
-        for agent in RUNNER:
-            check_agent(agent, os.path.join(args.root, "workspaces", agent), cited, found)
+        check_agents(args.root, cited, found)
         # The list is complete only if every workspace and template was read:
         # any finding but "not vendored yet" (what vendoring fixes) refuses.
         blocking = [f for f in found if "is not vendored in" not in f]
