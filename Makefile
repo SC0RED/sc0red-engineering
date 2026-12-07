@@ -15,10 +15,33 @@
 ENGINEERING_STANDARDS ?= ../agency-standards
 AGENCY_TOOLS ?= $(AGENCY_RUNTIME_DIR)/current/agency-tools
 AGENCY_BIN ?= $(shell command -v agency 2>/dev/null)
-AGENTS := patch scarlett
+# An agent is a directory under workspaces/ that holds an agent.env. Its
+# AGENCY_AGENT_ROLE (builder or reviewer) names the role directory it shares
+# with the other agents of that role: workspaces/roles/<role>/ (SOUL, IDENTITY,
+# avatar, templates).
+AGENTS := $(patsubst workspaces/%/agent.env,%,$(wildcard workspaces/*/agent.env))
+# stage-workspace,<agent>,<dir>: lay an agent's workspace into <dir>/<agent> as
+# its daemon runs it: its role's directory first, then its own on top (real
+# copies; the runtime refuses symlinks). install-daemon and the checks that
+# read a whole workspace stage it this way.
+define stage-workspace
+role=$$(sed -n 's/^AGENCY_AGENT_ROLE=//p' "workspaces/$(1)/agent.env") && mkdir -p "$(2)/$(1)" \
+	&& cp -R "workspaces/roles/$${role:?workspaces/$(1)/agent.env has no AGENCY_AGENT_ROLE}/." "workspaces/$(1)/." "$(2)/$(1)/"
+endef
+# stage-workspaces,<target>: every agent's workspace beside the vendored
+# shared/, the layout the daemons run, in a temporary $$stage under the repo
+# (gitignored .validate.*/) that is removed when the recipe's shell exits.
+define stage-workspaces
+stage=$$(mktemp -d "$(CURDIR)/.validate.XXXXXX") || { echo "$(1): could not make a staging directory"; exit 1; }; \
+	trap 'rm -rf "$$stage"' EXIT; \
+	for agent in $(AGENTS); do \
+		$(call stage-workspace,$$agent,$$stage) || { echo "$(1): could not stage $$agent's workspace"; exit 1; }; \
+	done; \
+	cp -R workspaces/shared "$$stage/" || { echo "$(1): could not stage workspaces/shared"; exit 1; }
+endef
 # Where sync-tools installs the box's agency-tools + contracts, and the launchd
 # job that refreshes it. Fixed (`override`, so neither the command line nor the
-# environment changes it): both agent.env files and check_workspace.py name it.
+# environment changes it): every agent.env and check_workspace.py name it.
 override AGENCY_RUNTIME_DIR := /Volumes/SSD/agency-runtime
 SYNC_LABEL := com.sc0red.agency-tools-sync
 SYNC_PLIST := $(HOME)/Library/LaunchAgents/$(SYNC_LABEL).plist
@@ -50,7 +73,8 @@ no-symlinks:
 	echo "no-symlinks: OK"
 
 # The design's promises: stage rules, pinned allowlists, timeouts, the board
-# check that never runs an LLM, concurrency. Self-test first.
+# check that never runs an LLM, concurrency, and teams that share no board,
+# port or Redis database. Self-test first.
 check-workspace: pyyaml
 	@python3 scripts/check_workspace.py --self-test >/dev/null || (python3 scripts/check_workspace.py --self-test; exit 1)
 	@python3 scripts/check_workspace.py
@@ -156,7 +180,8 @@ install-team-db: ## Install the team Postgres server's script + launchd job (Hom
 		echo "install-team-db: installed; make team-db (or scripts/team_db_move_off_docker.sh) loads $(TEAM_DB_LABEL)"; \
 	fi
 
-# Install one agent's daemon: its workspace beside the vendored shared/, the
+# Install one agent's daemon: its workspace (its role's directory with its own
+# on top, stage-workspace above) beside the vendored shared/, the
 # launcher, and its launchd job (launchd/com.sc0red.agency-daemon.plist,
 # label com.sc0red.agency-<agent>), then (re)load the job. Everything is
 # staged first; only then is a loaded job booted out (which waits for the
@@ -185,7 +210,7 @@ install-daemon: ## Install + (re)load an agent's daemon: AGENT=patch
 		-e "s|@PATH@|$$path|g" -e "s|@BASH@|$(JOB_BASH)|g" launchd/com.sc0red.agency-daemon.plist > "$$new" || exit 1; \
 	plutil -lint -s "$$new" || { echo "install-daemon: rendered plist is invalid; nothing changed"; exit 1; }; \
 	rm -rf "$$stage" && mkdir -p "$$stage" || exit 1; \
-	cp -R workspaces/$(AGENT) workspaces/shared "$$stage/" || { echo "install-daemon: could not stage the workspace; nothing changed"; exit 1; }; \
+	{ $(call stage-workspace,$(AGENT),$$stage) && cp -R workspaces/shared "$$stage/"; } || { echo "install-daemon: could not stage the workspace; nothing changed"; exit 1; }; \
 	install -m 0755 scripts/start_daemon.sh scripts/run_on_release.sh "$$stage/" || { echo "install-daemon: could not stage the launchers; nothing changed"; exit 1; }; \
 	command -v redis-cli >/dev/null || { echo "install-daemon: no redis-cli on PATH (the stop waits on the daemon's run slots)"; exit 1; }; \
 	AGENCY_RUNTIME_DIR="$(AGENCY_RUNTIME_DIR)" scripts/restart_stale_daemons.sh drain-stop $(AGENT) || { echo "install-daemon: $$label did not stop idle; nothing was swapped or loaded"; exit 1; }; \
@@ -218,22 +243,22 @@ check-system-docs: pyyaml
 pyyaml:
 	@python3 -c "import yaml" 2>/dev/null || pip3 install --quiet pyyaml
 
-# The daemon's own loader, on the layout the daemon runs: each workspace beside
-# the vendored shared/.
+# The daemon's own loader, on the layout the daemon runs: each workspace (its
+# role's directory with its own on top) beside the vendored shared/.
 validate-workspace:
 	@test -x "$(AGENCY_BIN)" || { echo "AGENCY_BIN must name an agency binary built from Agency development (got '$(AGENCY_BIN)')"; exit 1; }
-	@stage=$$(mktemp -d "$(CURDIR)/.validate.XXXXXX") || { echo "validate-workspace: could not make a staging directory"; exit 1; }; \
-	trap 'rm -rf "$$stage"' EXIT; \
-	cp -R $(addprefix workspaces/,$(AGENTS)) workspaces/shared "$$stage/" || { echo "validate-workspace: could not stage the workspaces"; exit 1; }; \
+	@$(call stage-workspaces,validate-workspace); \
 	for agent in $(AGENTS); do \
 		"$(AGENCY_BIN)" validate-workspace "$$stage/$$agent" || exit 1; \
 	done
 
-# Every module.python reference resolves in agency-tools.
+# Every module.python reference resolves in agency-tools: each workspace's
+# rules and, staged as the daemon runs it, its role's templates.
 tool-refs:
 	@test -f "$(AGENCY_TOOLS)/scripts/validate_workspace.py" || { echo "AGENCY_TOOLS=$(AGENCY_TOOLS) is not an agency-tools checkout"; exit 1; }
-	@for agent in $(AGENTS); do \
-		python3 "$(AGENCY_TOOLS)/scripts/validate_workspace.py" --workspace workspaces/$$agent --tools-root "$(AGENCY_TOOLS)" || exit 1; \
+	@$(call stage-workspaces,tool-refs); \
+	for agent in $(AGENTS); do \
+		python3 "$(AGENCY_TOOLS)/scripts/validate_workspace.py" --workspace "$$stage/$$agent" --tools-root "$(AGENCY_TOOLS)" || exit 1; \
 	done
 	@echo "tool-refs: OK"
 

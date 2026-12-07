@@ -1,5 +1,8 @@
 # Patch: the author. Plans, builds, fixes and merges the cards on the GitHub
-# Project boards named in the board-check rule below.
+# Project boards named in the board-check rule below (Winston's; NeuroBloom's
+# board has its own team, workspaces/patch-neurobloom and scarlett-neurobloom).
+# His SOUL, IDENTITY, avatar and templates are the builder role's
+# (workspaces/roles/builder/), which the install lays under this directory.
 #
 # How work reaches Patch: the `board-check` schedule rule below runs
 # agency_tools.board.sweep every two minutes and then stops, so no LLM run
@@ -103,10 +106,6 @@ routing:
           # card across stages: board.open_for_review's registration relies
           # on it because only the card's current column's stage can
           # register (its column guard refuses the others).
-          - name: sweepNeurobloom
-            tool: agency_tools.board.sweep
-            args:
-              board: neurobloom
           - name: sweepWinston
             tool: agency_tools.board.sweep
             args:
