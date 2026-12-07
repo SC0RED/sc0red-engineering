@@ -4,7 +4,7 @@ Bug-specific specialization of the canonical sections in `writing-great-issues-b
 
 The bug body / plan comment uses these sections in this order. Sections marked *(conditional)* appear only when applicable; everything else is required.
 
-1. **Estimation** — Risk / Intensity / SP / Velocity Impact, top of the body.
+1. **Estimation** — Risk / Intensity / SP / Velocity, top of the body.
 2. **Symptom** — what the user saw, one paragraph in user terms. Screenshots or recordings when current state is visual.
 3. **Reproduction** — exact steps, environment, data conditions, how it was detected (user report, monitor, test). For data-dependent bugs, include the query or record IDs that trigger it. Intermittent? Say so and describe what's been tried.
 4. **Diagnosis** — root cause traced to file and line, with the evidence that confirmed it. Name the symptom, the cause (what the code does wrong), and the structural deficiency (why the code was written that way). When there's no structural deficiency — *"Logic error in an otherwise sound design — no structural change."* — say so plainly. When introduced (commit hash if known) goes here too.
@@ -17,7 +17,7 @@ The bug body / plan comment uses these sections in this order. Sections marked *
 
 ## Worked Example
 
-> **Estimation:** Risk: Low · Intensity: Low · SP: 3 · Velocity Impact: Weak Positive
+> **Estimation:** Risk: Low · Intensity: Low · SP: 3 · Velocity: Weak Positive
 >
 > **Symptom:** Selecting 3 companies on Discover tab page 1, navigating to page 2, the selection badge shows 0 instead of 3. Selecting 2 more on page 2 shows 2 instead of 5.
 >

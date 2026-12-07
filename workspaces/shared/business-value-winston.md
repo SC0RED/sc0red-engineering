@@ -84,11 +84,11 @@ Rate None for work with no effect on families, staff or money. The first two kin
 - Work outside Winston's job. He is the office admin (owner, 2026-10-06). He may read clinical files for dates and filing only (owner, 2026-11-26), and clinical or marketing writing belongs to people.
 - A new check against a case that has never happened. The owner, 2026-11-20: "defensive checks are the devil's work." A key rotation with no evidence of a leak is the same (owner, 2026-10-26: "drop it").
 
-Velocity Impact still counts for None and Low work: a tooling fix that unblocks every run scores well on the grid in `estimation.md`.
+Velocity still counts for None and Low work: a tooling fix that unblocks every run scores well on the grid in `estimation.md`.
 
 ## Tie-breakers
 
-These rules choose a level for one Winston issue that fits two. They rate the issue only. The order of work across issues stays with the priority grid in `estimation.md` (Business Value × Velocity Impact), whose ties Story Points and dependencies break.
+These rules choose a level for one Winston issue that fits two. They rate the issue only. The order of work across issues stays with the priority grid in `estimation.md` (Business Value × Velocity), whose ties Story Points and dependencies break.
 
 1. **Money first.** A wrong charge or a dropped one takes the higher level (owner, 2026-11-05 and 2026-11-20).
 2. **Then what a family or staff member sees.** A false claim, a missed reply or silence rates above wrong data nobody has read yet. Among these, a claim linking two clients is the worst (owner, 2026-11-05).
