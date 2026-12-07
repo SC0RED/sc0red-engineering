@@ -64,6 +64,8 @@ On a two-PR hotfix pair, if the companion PR is not merged yet, stop here; that 
 
 Watch the deploy workflow the merge started until it completes (`gh run watch`). If it fails, call `board_block` with the failing step and the log tail.
 
+In SC0RED/winston-agency and SC0RED/agency-tools the workflow the merge starts is only a hand-off: it finishes in seconds by sending `deploy-matched` to SC0RED/Agency, and the deploy itself is that repo's "Deploy Agency runtime" run, which takes about 50 minutes and which this run's token cannot read. A green hand-off is not a finished deploy. Wait for the change itself to arrive where it runs (the file on the box, the release on this Mac), checking every few minutes, for up to 90 minutes from the hand-off. Block only after that, saying what you checked and when; a deploy still inside that window is not a failure.
+
 Then show the change working on development, not just a green deploy: exercise the behavior the acceptance criteria describe and record what you saw in one comment on the merged PR (`gh pr comment <pr> --repo {{ repo | default("") }}`; on a rerun, edit it with `--edit-last` rather than posting a second). For the NeuroBloom app, use the simulator and shut it down afterwards.
 
 On a hotfix card, watch its deploys (on a two-PR pair, both the production fix's and the back-merge's; on a single trunk, the one fix's), and show the defect fixed in production too, by reading only: the logs and the behavior the issue reported, with no write to production data.
