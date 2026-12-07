@@ -5,6 +5,6 @@
   "AGENCY_EVENTS_DATABASE_URL": "op://Engineering/Agency team daemons/writer_database_url",
   "BOARD_GITHUB_APP_ID": "op://Engineering/5dmazffzr2wuz65kpxo4yq3czm/app_id",
   "BOARD_GITHUB_APP_PRIVATE_KEY": "op://Engineering/5dmazffzr2wuz65kpxo4yq3czm/rsa_key",
-  "CLAUDE_NB_PRIMARY": "op://Engineering/NB_PRIMARY_ITEM_ID/credential",
-  "CLAUDE_NB_BACKUP": "op://Engineering/NB_BACKUP_ITEM_ID/credential"
+  "CLAUDE_NB_PRIMARY": "op://Engineering/iuvs53decuw3odyjvlq6vhv734/Token",
+  "CLAUDE_NB_BACKUP": "op://Engineering/iy3me6tipd5h2hn66hw2ndkpfy/Token"
 }
