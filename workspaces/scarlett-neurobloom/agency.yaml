@@ -92,7 +92,11 @@ routing:
         githubRunToken:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
-          permissions: contents:read,pull_requests:read,issues:write,actions:read,checks:read,statuses:read,metadata:read
+          # pull_requests:write: her failed-check exit comments once on the PR
+          # (templates/code-review.md), and GitHub takes a PR comment only from a
+          # token that may write pull requests. She still pushes nothing
+          # (contents:read), so she cannot merge.
+          permissions: contents:read,pull_requests:write,issues:write,actions:read,checks:read,statuses:read,metadata:read
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 7200
         singleFlightFailClosed: true
