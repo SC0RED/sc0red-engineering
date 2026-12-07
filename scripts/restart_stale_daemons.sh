@@ -22,7 +22,7 @@
 # agent.env with PORT) whose launchd job com.sc0red.agency-<agent> has a pid:
 #   - the record names that pid and `current`: nothing to do;
 #   - otherwise (an older release, or a daemon started before records) it is
-#     stale, and is restarted only when it has no run in flight.
+#     stale, and is restarted once it has no run in flight.
 #
 # "No run in flight" is the daemon's own drain test (Agency server.rs,
 # queue/concurrency.rs): every one of its MAX_CONCURRENT_RUNS slots is back in
@@ -31,14 +31,26 @@
 # job (a worker that already took a slot sees the flag and gives it back), then
 # counts the free slots. All free: `launchctl kickstart -k`, whose SIGTERM finds
 # nothing to drain; the new daemon's boot clears the flag and runs on `current`.
-# A run in flight: the flag is removed and a later sync tries again. A flag
-# this script did not set (the daemon is already stopping) is left alone.
+# A run in flight: the flag stays, so the daemon finishes the runs it has and
+# takes no new job, and a later sync, finding every slot free, restarts it: at
+# most its longest run plus one sync after the release. (Were the flag removed,
+# a daemon with a full queue would take its next job seconds after each run
+# and never be idle at the instant a sync looks: Agency#1147.) The restart
+# sets the flag to `stale-restart` (Agency only tests that the key exists), so
+# a later sync knows the flag as this restart's own. A flag with any other
+# value is another stop's (the daemon is already stopping) and is left alone.
+# A daemon back on `current` without a restart (`current` moved back) while
+# its `stale-restart` flag is set has the flag removed, or it would take no
+# job again.
 #
 # `stop` is the box deploy's "stop every service" before a migration: the same
 # drain test on every running daemon at once. All idle: each is stopped
 # (stop_launchd_job.sh), its name first written to state/stopped-daemons, and
 # it exits 0. Any one busy (or unreachable): every flag it set is removed,
-# nothing is stopped, exit 2. A stop that fails: exit 1. `start` bootstraps
+# nothing is stopped, exit 2. A stop that fails: exit 1. A `stale-restart`
+# flag is no other stop's: that daemon's slots are counted like any other's
+# (idle, it is stopped; busy, exit 2), and the flag is never removed here, so
+# the daemon still restarts once its runs end. `start` bootstraps
 # each daemon in state/stopped-daemons from its launchd plist (one still
 # loaded is left alone) and removes the list once all are running, so a
 # daemon left stopped by a sync that died is started by the next.
@@ -63,6 +75,9 @@
 # fails, or this script is interrupted. A flag already set means another stop
 # owns the daemon: this one exits 1 and changes nothing, since only the flag's
 # owner keeps admission closed from its last slot count through its action.
+# The one exception is a `stale-restart` flag, which can stand for a whole
+# run: this takes it over (sets it to its own value, so no sync acts on it)
+# and waits as it would under a flag it set.
 #
 # Every restart, stop and start, and every daemon left for later, is logged to
 # stdout (the sync job's log, sync.log). Exit 1 when one failed; the flags this
@@ -105,6 +120,8 @@ setting() { sed -n "s/^$1=//p" "$2" | tail -1; }
 env_of() { echo "$RUNTIME/workspaces/$1/agent.env"; }
 redis() { local url=$1; shift; "$REDIS_CLI" -u "$url" "$@" 2>&1; }
 gate_of() { echo "agency:concurrency:$1"; }
+# The draining flag's value while a stale daemon waits for its restart.
+PENDING=stale-restart
 lift() {
   local undone
   undone=$(redis "$(setting REDIS_URL "$(env_of "$1")")" DEL "$(gate_of "$1"):draining") \
@@ -126,12 +143,12 @@ limits() {
   log "$1 $2, but $env_file has no REDIS_URL or MAX_CONCURRENT_RUNS"
   return 1
 }
-# raise_flag <agent> <why>: 0, set by this call; 2, already set (another stop
-# is draining it); 1, Redis unreachable or any other reply (redis-cli exits 0
-# on an error reply such as MISCONF), logged.
+# raise_flag <agent> <why> [value]: 0, set by this call; 2, already set; 1,
+# Redis unreachable or any other reply (redis-cli exits 0 on an error reply
+# such as MISCONF), logged.
 raise_flag() {
   local reply
-  reply=$(redis "$redis_url" SET "$(gate_of "$1"):draining" 1 NX) || {
+  reply=$(redis "$redis_url" SET "$(gate_of "$1"):draining" "${3:-1}" NX) || {
     log "$1 $2; cannot reach its Redis ($reply)"
     return 1
   }
@@ -142,6 +159,8 @@ raise_flag() {
   log "$1 $2; its Redis answered '$reply' to the draining flag"
   return 1
 }
+# flag_pending <agent>: the flag already set is a stale restart's.
+flag_pending() { [ "$(redis "$redis_url" GET "$(gate_of "$1"):draining")" = "$PENDING" ]; }
 # free_slots <agent> <why>: the count on stdout; 1 when unreadable, logged on
 # stderr (stdout is the count; the sync's log takes both).
 free_slots() {
@@ -167,8 +186,18 @@ if [ "$mode" = drain-stop ] || [ "$mode" = drain-restart ]; then
   flagged=0
   raise_flag "$agent" "$why" || flagged=$?
   if [ "$flagged" = 2 ]; then
-    log "$agent $why, but another stop is draining it; not ${verb/stop/stopp}ed"
-    exit 1
+    if ! flag_pending "$agent"; then
+      log "$agent $why, but another stop is draining it; not ${verb/stop/stopp}ed"
+      exit 1
+    fi
+    # A sync's pending restart: the flag becomes this stop's own.
+    reply=$(redis "$redis_url" SET "$(gate_of "$agent"):draining" 1)
+    if [ "$reply" != OK ]; then
+      log "$agent $why; its Redis answered '$reply' to the draining flag"
+      exit 1
+    fi
+    log "$agent $why; took over the draining flag of its pending restart"
+    flagged=0
   fi
   [ "$flagged" = 0 ] || exit 1
   # The flag this set is removed whenever the daemon is left running: a
@@ -226,34 +255,51 @@ for env_file in "$RUNTIME"/workspaces/*/agent.env; do
 done
 
 # Set the daemon's draining flag, then count its free slots. 0: flagged, every
-# slot free. 1: left alone (busy, already draining, Redis unreachable), no flag
-# of ours left set, logged with $2, why it was wanted.
+# slot free. 1: left alone (busy, another stop's flag, Redis unreachable),
+# logged with $2, why it was wanted. pending is 1 when the flag is a stale
+# restart's from an earlier sync, not set by this call.
+#
+# The restart ($mode) keeps its flag on a busy daemon, so it takes no new job
+# and a later sync restarts it; `stop` removes the flag it set, and leaves a
+# stale restart's.
 drain() {
-  local agent=$1 why=$2 flagged=0 free
+  local agent=$1 why=$2 flagged=0 free value=1
+  pending=0
+  [ "$mode" = restart ] && value=$PENDING
   limits "$agent" "$why" || { status=1; return 1; }
-  raise_flag "$agent" "$why" || flagged=$?
+  raise_flag "$agent" "$why" "$value" || flagged=$?
   if [ "$flagged" = 2 ]; then
-    log "$agent $why, but it is already draining; left alone"
-    return 1
+    if ! flag_pending "$agent"; then
+      log "$agent $why, but it is already draining; left alone"
+      return 1
+    fi
+    pending=1
+    flagged=0
   fi
   [ "$flagged" = 0 ] || { log "$agent: try again on a later sync"; return 1; }
   if free=$(free_slots "$agent" "$why") && [ "$free" -ge "$permits" ]; then
     return 0
   fi
-  lift "$agent"
+  if [ "$mode" = restart ] && [ -n "$free" ]; then
+    log "$agent $why; it takes no new job and restarts when its $((permits - free)) run(s) in flight end"
+    return 1
+  fi
+  [ "$mode" = stop ] && [ "$pending" = 1 ] || lift "$agent"
   if [ -n "$free" ]; then
-    log "$agent $why; $((permits - free)) run(s) in flight, restart on a later sync"
+    log "$agent $why; $((permits - free)) run(s) in flight, stop on a later sync"
   fi
   return 1
 }
 
 if [ "$mode" = stop ]; then
-  drained=()
+  # drained: every daemon found idle. flagged: those whose flag this set.
+  drained=() flagged=()
   for i in "${!names[@]}"; do
     if drain "${names[$i]}" "(pid ${pids[$i]}) must stop for a migration"; then
       drained+=("${names[$i]}")
+      [ "$pending" = 1 ] || flagged+=("${names[$i]}")
     else
-      for agent in ${drained[@]+"${drained[@]}"}; do lift "$agent"; done
+      for agent in ${flagged[@]+"${flagged[@]}"}; do lift "$agent"; done
       [ "$status" = 0 ] && exit 2
       exit $status
     fi
@@ -266,7 +312,7 @@ if [ "$mode" = stop ]; then
     else
       # Still running: lift the flag this set, or it takes no job until it
       # next restarts.
-      lift "$agent"
+      case " ${flagged[*]-} " in *" $agent "*) lift "$agent" ;; esac
       log "$agent did not stop"
       status=1
     fi
@@ -276,7 +322,16 @@ fi
 
 for i in "${!names[@]}"; do
   agent=${names[$i]} pid=${pids[$i]} was=${wases[$i]}
-  [ -n "$was" ] || continue
+  if [ -z "$was" ]; then
+    # On `current` without a restart (`current` moved back): the flag an
+    # earlier sync left would keep it from every job.
+    redis_url=$(setting REDIS_URL "$(env_of "$agent")" 2>/dev/null)
+    if [ -n "$redis_url" ] && flag_pending "$agent"; then
+      lift "$agent"
+      log "$agent (pid $pid) is on $current again; its pending restart is off and it takes jobs again"
+    fi
+    continue
+  fi
   drain "$agent" "(pid $pid) is on $was, not $current" || continue
   label="$LABEL_PREFIX$agent"
   if "$LAUNCHCTL" kickstart -k "$domain/$label"; then

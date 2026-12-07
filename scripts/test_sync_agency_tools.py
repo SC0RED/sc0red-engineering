@@ -765,12 +765,16 @@ if state.get("redis_down"):
 command, key, *rest = sys.argv[3:]
 keys = state["redis"]
 if command == "SET":
-    assert rest == ["1", "NX"], rest
+    value, *only_if_new = rest
+    assert only_if_new in ([], ["NX"]), rest
     if state.get("set_reply"):
         print(state["set_reply"])  # an error reply: redis-cli still exits 0
         sys.exit(0)
-    print("" if key in keys else "OK")
-    keys.setdefault(key, "1")
+    print("" if only_if_new and key in keys else "OK")
+    if not (only_if_new and key in keys):
+        keys[key] = value
+elif command == "GET":
+    print(keys.get(key, ""))
 elif command == "LLEN":
     # A list is the free-slot count each successive LLEN sees; the last stays.
     value = keys.get(key, 0)
@@ -857,12 +861,52 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertNotIn(f"{self.GATE}:draining", after["redis"])
 
     def test_a_daemon_with_a_run_in_flight_waits_for_a_later_sync(self):
+        # The flag stays, so the daemon takes no new job after this run: with
+        # a full queue it is otherwise never idle when a sync looks (#1147).
         self.record(4242, "releases/old")
         done, after = self.run_restart(free=1)
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertEqual(self.kickstarted(after), [])
+        self.assertEqual(after["redis"].get(f"{self.GATE}:draining"), "stale-restart")
+        self.assertIn("it takes no new job and restarts when its 1 run(s) in flight end", done.stdout)
+
+    def test_a_later_sync_restarts_the_daemon_once_its_runs_end(self):
+        self.record(4242, "releases/old")
+        done, after = self.run_restart(free=2, redis={f"{self.GATE}:draining": "stale-restart"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.kickstarted(after), [f"kickstart -k gui/{os.getuid()}/{self.LABEL}"])
+        self.assertIn("restarted patch", done.stdout)
+        self.assertIn(f"{self.GATE}:draining", after["redis"])
+
+    def test_a_later_sync_with_the_run_still_in_flight_keeps_waiting(self):
+        self.record(4242, "releases/old")
+        done, after = self.run_restart(free=0, redis={f"{self.GATE}:draining": "stale-restart"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.kickstarted(after), [])
+        self.assertEqual(after["redis"].get(f"{self.GATE}:draining"), "stale-restart")
+        self.assertEqual(done.stdout.count("restarts when its 2 run(s) in flight end"), 1, done.stdout)
+
+    def test_a_pending_restart_with_unreadable_slots_is_called_off(self):
+        self.record(4242, "releases/old")
+        done, after = self.run_restart(free="WRONGTYPE", redis={f"{self.GATE}:draining": "stale-restart"})
+        self.assertEqual(self.kickstarted(after), [])
         self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left the daemon refusing work")
-        self.assertIn("1 run(s) in flight", done.stdout)
+
+    def test_a_daemon_back_on_current_takes_jobs_again(self):
+        # `current` moved back under a pending restart: same pid, no longer
+        # stale, and no boot to clear the flag.
+        self.record(4242, self.CURRENT)
+        done, after = self.run_restart(free=1, redis={f"{self.GATE}:draining": "stale-restart"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.kickstarted(after), [])
+        self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left the daemon refusing work")
+        self.assertIn("its pending restart is off", done.stdout)
+
+    def test_a_daemon_on_current_under_another_stops_flag_is_left_alone(self):
+        self.record(4242, self.CURRENT)
+        done, after = self.run_restart(redis={f"{self.GATE}:draining": "1"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(after["redis"].get(f"{self.GATE}:draining"), "1", "removed a flag it did not set")
 
     def test_a_daemon_started_before_records_is_stale(self):
         self.record(1111, self.CURRENT)  # another pid's record: not this daemon's
@@ -876,7 +920,8 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         done, after = self.run_restart(redis={f"{self.GATE}:draining": "1"})
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertEqual(self.kickstarted(after), [])
-        self.assertIn(f"{self.GATE}:draining", after["redis"], "removed a flag it did not set")
+        self.assertEqual(after["redis"].get(f"{self.GATE}:draining"), "1", "changed a flag it did not set")
+        self.assertIn("already draining; left alone", done.stdout)
 
     def test_a_daemon_not_running_is_left_to_launchd(self):
         done, after = self.run_restart(pid=None)
@@ -929,6 +974,40 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertNotIn("agency:concurrency:scarlett:draining", after["redis"])
         self.assertIn("1 run(s) in flight", done.stdout)
         self.assertIsNone(self.stopped_list())
+
+    def test_stop_stops_an_idle_daemon_whose_restart_is_pending(self):
+        done, after = self.run_restart(mode=["stop"], redis={f"{self.GATE}:draining": "stale-restart"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [f"bootout gui/{os.getuid()}/{self.LABEL}"])
+        self.assertEqual(self.stopped_list(), ["patch"])
+
+    def test_stop_with_a_pending_restart_still_busy_exits_2_and_keeps_its_flag(self):
+        # scarlett sorts after patch: idle, flagged by this stop, then lifted.
+        self.add_agent("scarlett", 2)
+        done, after = self.run_restart(mode=["stop"], free=1, pids={"com.sc0red.agency-scarlett": 5151},
+                                       redis={"agency:concurrency:scarlett": 2,
+                                              f"{self.GATE}:draining": "stale-restart"})
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [])
+        self.assertEqual(after["redis"].get(f"{self.GATE}:draining"), "stale-restart", "called off the restart")
+        self.assertNotIn("agency:concurrency:scarlett:draining", after["redis"])
+        self.assertIsNone(self.stopped_list())
+
+    def test_stop_with_another_daemon_busy_keeps_a_pending_restarts_flag(self):
+        self.add_agent("scarlett", 2)
+        done, after = self.run_restart(mode=["stop"], free=2, pids={"com.sc0red.agency-scarlett": 5151},
+                                       redis={"agency:concurrency:scarlett": 1,
+                                              f"{self.GATE}:draining": "stale-restart"})
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [])
+        self.assertEqual(after["redis"].get(f"{self.GATE}:draining"), "stale-restart", "called off the restart")
+        self.assertNotIn("agency:concurrency:scarlett:draining", after["redis"])
+
+    def test_a_failed_stop_keeps_a_pending_restarts_flag(self):
+        self.env["STOP_JOB"] = "false"
+        done, after = self.run_restart(mode=["stop"], redis={f"{self.GATE}:draining": "stale-restart"})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(after["redis"].get(f"{self.GATE}:draining"), "stale-restart")
 
     def test_a_daemon_that_does_not_stop_takes_jobs_again(self):
         # Still running after a failed stop: the flag the stop set is lifted,
@@ -1017,6 +1096,23 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertIn(f"{self.GATE}:draining", after["redis"], "removed a flag it did not set")
         self.assertIn("another stop is draining it", done.stdout)
         self.assertNotIn("waiting", done.stdout)
+
+    def test_drain_stop_takes_over_a_pending_restarts_flag(self):
+        self.env["DRAIN_POLL_SECS"] = "0"
+        done, after = self.drain_stop(free=[1, 2], redis={f"{self.GATE}:draining": "stale-restart"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [f"bootout gui/{os.getuid()}/{self.LABEL}"])
+        self.assertIn("took over the draining flag of its pending restart", done.stdout)
+        self.assertIn("waiting for 1 run(s) in flight", done.stdout)
+        # Its own now: no sync acts on it while this waits.
+        self.assertEqual(after["redis"].get(f"{self.GATE}:draining"), "1")
+
+    def test_drain_stop_at_its_limit_lifts_the_flag_it_took_over(self):
+        self.env.update(DRAIN_POLL_SECS="0", DRAIN_STOP_TIMEOUT_SECS="0")
+        done, after = self.drain_stop(free=1, redis={f"{self.GATE}:draining": "stale-restart"})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [])
+        self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left the daemon refusing work")
 
     def test_drain_stop_with_unreachable_redis_stops_nothing(self):
         done, after = self.drain_stop(redis_down=True)
