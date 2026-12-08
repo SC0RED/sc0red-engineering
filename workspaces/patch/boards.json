@@ -24,6 +24,7 @@
       },
       "Hotfix": { "agent": "patch", "task_type": "hotfix", "stall_minutes": 300 }
     },
-    "slots": { "patch": 1, "scarlett": 1 }
+    "slots": { "patch": 1, "scarlett": 1 },
+    "pull": { "enabled": true, "min_priority": 8, "build_risks": ["No", "Low", "Medium"] }
   }
 }
