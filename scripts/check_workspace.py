@@ -43,11 +43,15 @@ Neither knows what this design promises, so this checks that:
   that token has no Projects permission, so only the board tools move cards;
   a reviewer's has no contents write, so she cannot push, and a builder's has
   no statuses write;
-- a stage whose template runs make (make-verified) declares as its
-  githubRunToken reads exactly BUILD_READS' entries for the repos on its
-  team's boards: the repos each card repo's make reads besides itself, so
-  its git and gh get a read-only token for each and write only the card's
-  repo;
+- every stage rule's githubRunToken reads is exactly the pinned map, so a
+  run's git and gh get a read-only token for each repo in it and write only
+  the card's repo. A builder's stage on a board with a spec repo (SPEC_REPOS)
+  reads, for each repo on that board, the board's other repos and the spec
+  repo: a feature there spans them, so a run in one must read the rest. A
+  stage whose template runs make (make-verified) also reads BUILD_READS'
+  entries for the repos on its team's boards: the repos each card repo's
+  make reads besides itself. Every other stage, and every reviewer's,
+  declares none;
 - a stage template that runs gh says to call it as
   `GH_TOKEN=$("$AGENCY_BINARY" github-token) gh ...`: Agency gives a stage
   run's gh no token and an empty config, so a plain gh has no credential;
@@ -228,6 +232,11 @@ BUILD_READS = {
     "SC0RED/agency-tools": ["SC0RED/Agency"],
     "SC0RED/winston-agency": ["SC0RED/Agency", "SC0RED/agency-tools"],
 }
+#: A board's spec repo, for a product whose features span its repos: the spec
+#: says what the backend and the app each build, so a builder's run for a card
+#: in any repo on the board reads the board's other repos and the spec repo
+#: (githubRunToken `reads:`). The spec repo is on no board: no run writes it.
+SPEC_REPOS = {"neurobloom": "neurobloom-lilly/openspec_neuro"}
 SHARED_PREFIX = "shared/"
 # Every daemon runs the Agency, agency-tools and contracts the box runs, as
 # scripts/sync_agency_tools.sh installs them on this Mac (never a dev checkout).
@@ -317,17 +326,29 @@ def check_run_token_gh(agent, ws, rule_name, template, findings):
         findings.append(f"{agent}/{rule_name}: {template} runs gh but never says to call it as `{RUN_TOKEN_GH} ...`")
 
 
-def check_build_reads(agent, ws, rule, repos, findings):
-    """A stage that runs make reads what the make of each repo on its team's
-    boards builds against."""
+def spec_reads(boards):
+    """Each repo on a board with a spec repo, to the board's other repos and
+    the spec repo."""
+    reads = {}
+    for name in set(boards) & set(SPEC_REPOS):
+        repos = board_repos({name: boards[name]})
+        reads.update({repo: (repos - {repo}) | {SPEC_REPOS[name]} for repo in repos})
+    return reads
+
+
+def check_reads(agent, role, ws, rule, boards, findings):
+    """A stage's run reads exactly: for a builder, what a card on a board with
+    a spec repo spans; for a stage that runs make, what the make of each repo
+    on its team's boards builds against."""
+    expected = spec_reads(boards) if role == BUILDER else {}
     path = workspace_file(ws, rule.get("messageTemplate"))
-    if path is None or MAKE_RECORDER not in open(path, encoding="utf-8").read():
-        return
+    if path is not None and MAKE_RECORDER in open(path, encoding="utf-8").read():
+        for repo in board_repos(boards) & set(BUILD_READS):
+            expected[repo] = expected.get(repo, set()) | set(BUILD_READS[repo])
     reads = (rule.get("githubRunToken") or {}).get("reads") or {}
-    expected = {repo: read for repo, read in BUILD_READS.items() if repo in repos}
     if {repo: sorted(read) for repo, read in reads.items()} != {repo: sorted(read) for repo, read in expected.items()}:
-        findings.append(f"{agent}/{rule.get('name', '?')}: runs make, but githubRunToken reads is {reads!r}, "
-                        f"expected {expected!r}")
+        findings.append(f"{agent}/{rule.get('name', '?')}: githubRunToken reads is {reads!r}, "
+                        f"expected {({repo: sorted(read) for repo, read in expected.items()})!r}")
 
 
 def check_template(agent, ws, rule_name, template, cited, findings):
@@ -353,9 +374,9 @@ def check_template(agent, ws, rule_name, template, cited, findings):
                             f"nor in workspaces/{doc}")
 
 
-def check_agent(agent, role, ws, repos, cited, findings):
-    """One agent's rules and daemon settings, by its role. `repos` are the
-    repos on its team's boards. Returns its stages' run timeouts."""
+def check_agent(agent, role, ws, boards, cited, findings):
+    """One agent's rules and daemon settings, by its role. `boards` are its
+    team's boards. Returns its stages' run timeouts."""
     config_path = os.path.join(ws[0], "agency.yaml")
     if not os.path.isfile(config_path):
         findings.append(f"{agent}: {config_path} missing")
@@ -396,7 +417,7 @@ def check_agent(agent, role, ws, repos, cited, findings):
                 findings.append(f"{agent}/{name}: runTimeoutSecs must be a positive integer, got {timeout!r}")
             check_single_flight(agent, name, rule, stages[stage], findings)
             check_run_token(agent, role, name, rule, findings)
-            check_build_reads(agent, ws, rule, repos, findings)
+            check_reads(agent, role, ws, rule, boards, findings)
             pinned = ALLOWLIST.get((role, stage))
             granted = tool_names(rule.get("tools"))
             outside = [t for t in granted if not t.startswith(BOARD)]
@@ -630,11 +651,11 @@ def check_agents(root, cited, findings):
     teams = load_teams(root, roles, findings)
     stages = {}
     for agent, role in roles.items():
-        repos = set()
+        boards = {}
         for builder, team in teams.items():
             if agent in (builder, team["reviewer"]):
-                repos |= board_repos(team["boards"] or {})
-        stages[agent] = check_agent(agent, role, workspace_dirs(root, agent, role), repos, cited, findings)
+                boards.update(team["boards"] or {})
+        stages[agent] = check_agent(agent, role, workspace_dirs(root, agent, role), boards, cited, findings)
     return roles, teams, stages
 
 
@@ -929,6 +950,18 @@ def self_test(repo_root):
     def set_env(key, value):
         return lambda text: re.sub(rf"(?m)^{key}=.*$", f"{key}={value}", text)
 
+    # The reads cases: a team whose board has a spec repo, and one without.
+    by_spec = {bool(set(t["boards"]) & set(SPEC_REPOS)): (b, t) for b, t in teams.items()}
+    if set(by_spec) != {True, False}:
+        return [f"the workspaces must hold a team with a spec repo and one without, got {teams}"]
+    (spec_builder, spec_team), (plain_builder, plain_team) = by_spec[True], by_spec[False]
+    spanned = {repo: sorted(read) for repo, read in spec_reads(spec_team["boards"]).items()}
+    spec_repo = next(SPEC_REPOS[name] for name in spec_team["boards"] if name in SPEC_REPOS)
+    plain_repos = sorted(board_repos(plain_team["boards"]))
+
+    def set_reads(stage, reads):
+        return lambda c: internal(c, stage)["githubRunToken"].__setitem__("reads", reads)
+
     cases = [
         ("missing timeout", builder, lambda c: internal(c, "build").pop("runTimeoutSecs"), "runTimeoutSecs"),
         ("no single flight", builder, lambda c: internal(c, "hotfix").pop("singleFlightKey"),
@@ -958,7 +991,23 @@ def self_test(repo_root):
         ("post review off code-review", reviewer, lambda c: internal(c, "plan-review")["tools"].append(
             {"module.python": POST_REVIEW}), "the pinned set is ['agency_tools.github.issue_create'"),
         ("make without build reads", builder, lambda c: internal(c, "code-review")["githubRunToken"].__setitem__(
-            "reads", {"SC0RED/agency-tools": ["SC0RED/Agency"]}), "runs make, but githubRunToken reads"),
+            "reads", {"SC0RED/agency-tools": ["SC0RED/Agency"]}), "githubRunToken reads is"),
+        # The reads a board's spec repo allows still refuse each neighbour.
+        ("plan cannot read the spec", spec_builder, lambda c: internal(c, "plan")["githubRunToken"].pop("reads"),
+         f"{spec_builder}/plan: githubRunToken reads is"),
+        ("read off the board", spec_builder, set_reads("plan", {
+            **spanned, min(spanned): spanned[min(spanned)] + plain_repos[:1]}),
+         f"{spec_builder}/plan: githubRunToken reads is"),
+        ("card in the spec repo", spec_builder, set_reads("plan", {**spanned, spec_repo: sorted(spanned)}),
+         f"{spec_builder}/plan: githubRunToken reads is"),
+        ("reviewer reads the board", spec_team["reviewer"], set_reads("plan-review", spanned),
+         f"{spec_team['reviewer']}/plan-review: githubRunToken reads is"),
+        ("plan reads with no spec repo", plain_builder, set_reads("plan", {
+            repo: [r for r in plain_repos if r != repo] for repo in plain_repos}),
+         f"{plain_builder}/plan: githubRunToken reads is"),
+        ("board reads with no spec repo", plain_builder, set_reads("build", {
+            repo: [r for r in plain_repos if r != repo] for repo in plain_repos}),
+         f"{plain_builder}/build: githubRunToken reads is"),
         ("code-review without post review", reviewer, lambda c: internal(c, "code-review").__setitem__(
             "tools", [t for t in internal(c, "code-review")["tools"] if t.get("module.python") != POST_REVIEW]),
          "'agency_tools.scarlett.post_review']"),

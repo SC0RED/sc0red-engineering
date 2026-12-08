@@ -83,7 +83,7 @@ Recommend closing it, in the plan comment and with the evidence, when it is alre
 
 ## 3. Investigate, read-only
 
-Evidence before theory (constitution §7). Clone or fetch the repo into a scratch directory under `/Volumes/SSD/Code/Github/sc0red/patch-runs/`, never `/tmp` or the boot disk. Read code at the trunk's head. Read logs and data only through read-only commands, and cite what you read. You write nothing in this stage: no branch, no push, no PR, no change to any system.
+Evidence before theory (constitution §7). Clone or fetch the repo into a scratch directory under `/Volumes/SSD/Code/Github/sc0red/patch-runs/`, never `/tmp` or the boot disk. Read code at the trunk's head. When the work reaches into another repo, clone it the same way: the run can read the code of the repos its workspace declares for this card's repo (NeuroBloom: the board's other repos and the spec repo, `neurobloom-lilly/openspec_neuro`), and a plan that spans them reads each one. Read logs and data only through read-only commands, and cite what you read. You write nothing in this stage: no branch, no push, no PR, no change to any system.
 
 Before designing, find the existing code that already does this job (constitution §4) and name it with its path. A plan that builds what exists is wrong.
 
