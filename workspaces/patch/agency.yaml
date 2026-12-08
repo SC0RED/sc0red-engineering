@@ -4,13 +4,22 @@
 # His SOUL, IDENTITY, avatar and templates are the builder role's
 # (workspaces/roles/builder/), which the install lays under this directory.
 #
-# How work reaches Patch: the `board-check` schedule rule below runs
-# agency_tools.board.sweep every two minutes and then stops, so no LLM run
-# happens. The sweep reads each board, claims cards in Patch's and Scarlett's
-# columns, and hands each stage to an agent with runtime.dispatch_task. The
+# How work reaches Patch: the board check, agency_tools.board.sweep. It reads
+# each board, claims cards in Patch's and Scarlett's columns, and hands each
+# stage to an agent with runtime.dispatch_task; no LLM run happens for it. The
 # dispatch arrives here as a routing.internal task whose taskType names the
 # stage. Patch never picks up work on its own and never moves a card except
 # through the one board tool its stage allows.
+#
+# The board check runs when a stage run ends, so the next card starts as soon
+# as the last one is done. Agency sends this daemon its own job.run_completed
+# events (internalEvents and the `run-end` provider below), and the
+# `board-check-on-run-end` rule starts a pass for each of Patch's stage runs.
+# Scarlett's daemon sees only her own runs, so her
+# `board-check-on-run-end` rule asks this daemon for a pass: the `board-check`
+# internal rule. The `board-check` schedule rule is the safety net, every
+# fifteen minutes, for a change no run's end covers: a person moving a card,
+# a deploy landing.
 #
 # Every stage rule sets runTimeoutSecs. A run that times out or fails is
 # reported as failed; the sweep re-dispatches it once and then blocks the card
@@ -60,13 +69,32 @@ runner:
   type: claude-cli
   model: claude-opus-5-5
 
+# Agency sends each job.run_completed event this daemon records (every run's
+# end, whatever its status) back to the daemon's own listener on loopback,
+# with the bearer both sides read from one secret. The `run-end` provider
+# receives it and routes it through routing.run-end below.
+internalEvents:
+  - name: run-end
+    eventTypes: [job.run_completed]
+    targetPath: /hooks/internal/run-end
+    bearerSecretKey: AGENCY_INTERNAL_EVENT_TOKEN
+
+providers:
+  - name: run-end
+    routePath: /hooks/internal/run-end
+    signatureStrategy: bearer
+    hmacSecretKey: AGENCY_INTERNAL_EVENT_TOKEN
+
 routing:
   schedule:
     rules:
-      # The board check. Deterministic: the sweep does all the work in preRun
-      # and always_stop ends the rule before any LLM run is queued.
+      # The board check's safety net. A stage run's end starts a pass at once
+      # (routing.run-end below); this one covers what no run's end does: a
+      # person moving a card, a deploy landing. Deterministic: the sweep does
+      # all the work in preRun and always_stop ends the rule before any LLM
+      # run is queued.
       - name: board-check
-        cron: "*/2 * * * *"
+        cron: "*/15 * * * *"
         timezone: America/New_York
         messageTemplate: templates/board-check.md
         deliverable: action
@@ -96,8 +124,10 @@ routing:
           # Overlap: a schedule rule takes no singleFlightKey. One daemon fires
           # this rule from a loop that awaits each fire, preRun included, so
           # its own passes are serial, except that a fire missed at boot is
-          # recovered beside the loop. Only one Patch daemon may run this
-          # workspace. The sweep re-reads each card around every write, which
+          # recovered beside the loop, and a pass a run's end queued
+          # (routing.run-end) can run beside this one. Only one Patch daemon
+          # may run this workspace. The sweep re-reads each card around every
+          # write, which
           # narrows but does not close a race between two overlapping passes:
           # they can dispatch the same card twice. The stage rules close it:
           # each has singleFlightKey '{{ repo }}#{{ issue }}', so a second
@@ -114,6 +144,46 @@ routing:
             tool: agency_tools.predicate.always_stop
             args:
               reason: "board check ran in preRun; no LLM needed"
+        tools: []
+
+  run-end:
+    rules:
+      # A stage run of Patch's ended: start a board check, so the card's next
+      # stage, or the next card, is dispatched now. route_id names the rule
+      # the run ran under; the list is every stage rule in routing.internal
+      # below and nothing else. A board check is never a run (it stops in
+      # preRun, which records job.skipped, not job.run_completed), so it
+      # cannot start another.
+      - name: board-check-on-run-end
+        condition:
+          in:
+            field: route_id
+            values: [internal/plan, internal/build, internal/code-review, internal/hotfix, internal/triage-winston]
+        messageTemplate: templates/board-check.md
+        deliverable: action
+        identity:
+          soul: false
+        # The pass is queued, not run here: Agency waits 15 seconds for this
+        # rule's answer and a pass that dispatches takes longer, so preRun
+        # hands the sweep to the daemon's scheduled-task loop
+        # (scheduled_tasks.run_async), which runs it within 30 seconds with
+        # no time limit. A pass already queued under the same name absorbs a
+        # second request. One step per board the schedule rule sweeps.
+        preRunTools: &queue_board_check_tools
+          - module.python: agency_tools.scheduled_tasks.run_async
+          - module.python: agency_tools.predicate.always_stop
+        preRun: &queue_board_check
+          - name: queueWinston
+            tool: agency_tools.scheduled_tasks.run_async
+            args:
+              tool: agency_tools.board.sweep
+              name: board-check-winston
+              params:
+                board: winston
+          - name: stop
+            tool: agency_tools.predicate.always_stop
+            args:
+              reason: "board check queued in preRun; no LLM needed"
         tools: []
 
   internal:
@@ -262,3 +332,17 @@ routing:
           - module.python: agency_tools.board.read
           - module.python: agency_tools.board.rate_value
           - module.python: agency_tools.board.block
+
+      # Not a stage. A stage run of the reviewer's ended (her
+      # `board-check-on-run-end` rule dispatches this task): the board check
+      # routing.run-end queues, stopped in preRun the same way.
+      - name: board-check
+        condition:
+          equals: { field: taskType, value: board-check }
+        messageTemplate: templates/board-check.md
+        deliverable: action
+        identity:
+          soul: false
+        preRunTools: *queue_board_check_tools
+        preRun: *queue_board_check
+        tools: []

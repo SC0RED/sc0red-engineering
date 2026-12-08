@@ -39,8 +39,8 @@ export OP_SERVICE_ACCOUNT_TOKEN
 PGPASSWORD=$(op read "op://Engineering/Agency team daemons/admin_password")
 export PGPASSWORD
 PSQL=("$pg_bin/psql" -h 127.0.0.1 -p 5460 -U agency_team_admin -d agency_team -X -tAc)
-# One two-minute cron tick plus a restart.
-WAIT_SECS=200
+# One fifteen-minute cron tick plus a restart.
+WAIT_SECS=980
 
 fail() { printf 'survival: FAIL %s\n' "$*" >&2; exit 1; }
 pass() { printf 'survival: ok   %s\n' "$*"; }

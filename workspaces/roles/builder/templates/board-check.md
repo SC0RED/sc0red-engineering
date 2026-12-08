@@ -1,7 +1,7 @@
 ## Intent
 
-**Purpose:** Never reached. The board check runs entirely in preRun (agency_tools.board.sweep, then predicate.always_stop), so no LLM run is ever queued for it.
-**Success:** The schedule rule stops in preRun every time; if this text ever reaches a model, the rule's preRun has been broken.
+**Purpose:** Never reached. The board check happens entirely in preRun: the schedule rule runs agency_tools.board.sweep there, the two rules a stage run's end reaches queue it (scheduled_tasks.run_async), and each ends in predicate.always_stop, so no LLM run is ever queued for it.
+**Success:** Every rule that names this template stops in preRun every time; if this text ever reaches a model, that rule's preRun has been broken.
 
 ---
 

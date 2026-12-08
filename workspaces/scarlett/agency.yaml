@@ -5,7 +5,9 @@
 # How work reaches Scarlett: Patch's board check (agency_tools.board.sweep)
 # dispatches her stages with runtime.dispatch_task to this daemon. Each arrives
 # as a routing.internal task whose taskType names the stage. She has no
-# schedule and no providers.
+# schedule. When one of her stage runs ends, her `board-check-on-run-end` rule
+# below asks Patch's daemon for a board check, so her verdict moves the card
+# at once.
 #
 # Runner: Codex. Her declared tools reach her through the Codex tool bridge in
 # Agency, which gives `codex exec` the same agency-tools MCP server Claude runs
@@ -41,7 +43,58 @@ requireIntent: true
 runner:
   type: codex
 
+# Agency sends each job.run_completed event this daemon records (every run's
+# end, whatever its status) back to the daemon's own listener on loopback,
+# with the bearer both sides read from one secret. The `run-end` provider
+# receives it and routes it through routing.run-end below.
+internalEvents:
+  - name: run-end
+    eventTypes: [job.run_completed]
+    targetPath: /hooks/internal/run-end
+    bearerSecretKey: AGENCY_INTERNAL_EVENT_TOKEN
+
+providers:
+  - name: run-end
+    routePath: /hooks/internal/run-end
+    signatureStrategy: bearer
+    hmacSecretKey: AGENCY_INTERNAL_EVENT_TOKEN
+
 routing:
+  run-end:
+    rules:
+      # A stage run of hers ended: ask Patch for a board check, so
+      # the card she just finished, and her next one, move now. The sweep is
+      # the builder's (its boards.json, its run records), and Patch's
+      # daemon never sees her runs, so preRun dispatches its `board-check`
+      # internal task (AGENCY_AGENT_URLS in agent.env names that daemon) and
+      # stops; no LLM run happens. route_id names the rule the run ran under;
+      # the list is every stage rule in routing.internal below and nothing
+      # else.
+      - name: board-check-on-run-end
+        condition:
+          in:
+            field: route_id
+            values: [internal/plan-review, internal/code-review]
+        messageTemplate: templates/board-check.md
+        deliverable: action
+        identity:
+          soul: false
+        preRunTools:
+          - module.python: agency_tools.runtime.dispatch_task
+          - module.python: agency_tools.predicate.always_stop
+        preRun:
+          - name: askBuilder
+            tool: agency_tools.runtime.dispatch_task
+            args:
+              agent: patch
+              task_type: board-check
+              context: {}
+          - name: stop
+            tool: agency_tools.predicate.always_stop
+            args:
+              reason: "board check asked of the builder in preRun; no LLM needed"
+        tools: []
+
   internal:
     rules:
       # Plan Review. One verdict on Patch's plan. approve moves the card to
