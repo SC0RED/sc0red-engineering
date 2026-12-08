@@ -988,6 +988,24 @@ def self_test(repo_root):
             "preRun", copy.deepcopy(run_end(c)["preRun"])[1:]), f"must have one {BOARD_CHECK_TASK} internal rule"),
         ("reviewer asks another builder", reviewer, lambda c: run_end(c)["preRun"][0]["args"].__setitem__(
             "agent", other_builder), "her team's builder"),
+        # Each refusal the run-end rules sit beside still refuses its neighbour.
+        ("stage with preRun", builder, lambda c: internal(c, "build").update(
+            preRunTools=run_end(c)["preRunTools"], preRun=run_end(c)["preRun"]), "stage rules take no preRun"),
+        ("schedule queues", builder, lambda c: c["routing"]["schedule"]["rules"][0]["preRunTools"].append(
+            {"module.python": RUN_ASYNC}), f"preRun tool {RUN_ASYNC} is outside"),
+        ("schedule dispatches", builder, lambda c: c["routing"]["schedule"]["rules"][0]["preRunTools"].append(
+            {"module.python": DISPATCH_TASK}), f"preRun tool {DISPATCH_TASK} is outside"),
+        ("second run-end rule", builder, lambda c: c["routing"][RUN_END]["rules"].append(
+            dict(copy.deepcopy(run_end(c)), name="also-on-run-end")), f"must hold exactly the rule {RUN_END_RULE}"),
+        ("second provider", reviewer, lambda c: c["providers"].append(
+            dict(c["providers"][0], name="github", routePath="/hooks/github")), "providers must be exactly"),
+        ("second board-check task", builder, lambda c: c["routing"]["internal"]["rules"].append(
+            dict(copy.deepcopy(internal(c, BOARD_CHECK_TASK)), name="board-check-again")),
+         f"must have one {BOARD_CHECK_TASK} internal rule"),
+        ("reviewer queues", reviewer, lambda c: run_end(c)["preRun"][0].update(
+            tool=RUN_ASYNC, args={"tool": SWEEP, "params": {"board": "x"}}), "her team's builder"),
+        ("builder dispatches", builder, lambda c: run_end(c)["preRunTools"].__setitem__(
+            0, {"module.python": DISPATCH_TASK}), "preRunTools must be exactly"),
         ("reviewer sweeps", reviewer, lambda c: c["routing"]["internal"]["rules"].append(
             {"name": BOARD_CHECK_TASK, "condition": {"equals": {"field": "taskType", "value": BOARD_CHECK_TASK}},
              "messageTemplate": "templates/board-check.md", "preRunTools": run_end(c)["preRunTools"],
