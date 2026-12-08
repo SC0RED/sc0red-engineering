@@ -25,6 +25,7 @@
       },
       "Hotfix": { "agent": "patch-neurobloom", "task_type": "hotfix", "stall_minutes": 300 }
     },
-    "slots": { "patch-neurobloom": 1, "scarlett-neurobloom": 1 }
+    "slots": { "patch-neurobloom": 1, "scarlett-neurobloom": 1 },
+    "pull": { "enabled": true, "min_priority": 8, "build_risks": ["No", "Low", "Medium"] }
   }
 }
