@@ -6,7 +6,8 @@
       { "repo": "neurobloom-lilly/neurobloom-backend", "production_branch": "production" },
       { "repo": "neurobloom-lilly/neurobloom-infra", "production_branch": "production" },
       { "repo": "neurobloom-lilly/neurobloom-mcp", "production_branch": "production" },
-      { "repo": "neurobloom-lilly/neurobloom-website", "production_branch": "production" }
+      { "repo": "neurobloom-lilly/neurobloom-website", "production_branch": "production" },
+      { "repo": "neurobloom-lilly/openspec_neuro", "production_branch": "master" }
     ],
     "stages": {
       "Planning": { "agent": "patch-neurobloom", "task_type": "plan", "stall_minutes": 120 },
