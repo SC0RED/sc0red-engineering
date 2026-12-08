@@ -44,8 +44,13 @@
 # sc0red-patch token on every use, with those permissions and no Projects
 # permission, so `gh project item-edit` cannot move a card. The App's id and
 # key (BOARD_GITHUB_APP_ID, BOARD_GITHUB_APP_PRIVATE_KEY in op-bindings.json)
-# never reach the run. No stage declares `reads:`: no NeuroBloom repo's make
-# reads another repo (check_workspace.py's BUILD_READS has none of them).
+# never reach the run. Every stage declares `reads:`, once (&spec_reads): a
+# NeuroBloom feature spans the spec, the backend and the app, so a run for a
+# card in any repo on the board reads the board's other repos and the spec
+# repo, neurobloom-lilly/openspec_neuro (check_workspace.py's SPEC_REPOS). git
+# and `agency github-token --repo` get each a token of its own that can only
+# read its code, so the run still writes only the card's repo. The spec repo
+# is on no board: no run writes it.
 #
 # Concurrency (MAX_CONCURRENT_RUNS) is a daemon setting, not a workspace one;
 # it lives in agent.env beside this file.
@@ -203,6 +208,12 @@ routing:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
           permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:read,checks:read,statuses:read,metadata:read
+          reads: &spec_reads
+            neurobloom-lilly/neurobloom-app: [neurobloom-lilly/neurobloom-backend, neurobloom-lilly/neurobloom-infra, neurobloom-lilly/neurobloom-mcp, neurobloom-lilly/neurobloom-website, neurobloom-lilly/openspec_neuro]
+            neurobloom-lilly/neurobloom-backend: [neurobloom-lilly/neurobloom-app, neurobloom-lilly/neurobloom-infra, neurobloom-lilly/neurobloom-mcp, neurobloom-lilly/neurobloom-website, neurobloom-lilly/openspec_neuro]
+            neurobloom-lilly/neurobloom-infra: [neurobloom-lilly/neurobloom-app, neurobloom-lilly/neurobloom-backend, neurobloom-lilly/neurobloom-mcp, neurobloom-lilly/neurobloom-website, neurobloom-lilly/openspec_neuro]
+            neurobloom-lilly/neurobloom-mcp: [neurobloom-lilly/neurobloom-app, neurobloom-lilly/neurobloom-backend, neurobloom-lilly/neurobloom-infra, neurobloom-lilly/neurobloom-website, neurobloom-lilly/openspec_neuro]
+            neurobloom-lilly/neurobloom-website: [neurobloom-lilly/neurobloom-app, neurobloom-lilly/neurobloom-backend, neurobloom-lilly/neurobloom-infra, neurobloom-lilly/neurobloom-mcp, neurobloom-lilly/openspec_neuro]
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 4500
         singleFlightFailClosed: true
@@ -228,6 +239,7 @@ routing:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
           permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:write,checks:read,statuses:read,metadata:read
+          reads: *spec_reads
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 12600
         singleFlightFailClosed: true
@@ -253,6 +265,7 @@ routing:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
           permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:write,checks:read,statuses:read,metadata:read
+          reads: *spec_reads
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 9000
         singleFlightFailClosed: true
@@ -277,6 +290,7 @@ routing:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
           permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:write,checks:read,statuses:read,metadata:read
+          reads: *spec_reads
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 12600
         singleFlightFailClosed: true
