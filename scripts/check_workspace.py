@@ -21,7 +21,17 @@ Neither knows what this design promises, so this checks that:
   card except through agency_tools.board.*;
 - each schedule rule ends its preRun in predicate.always_stop and grants no
   tools, so no LLM run is ever queued for it, and each builder's board check
-  runs board.sweep every two minutes; a reviewer has no schedule;
+  runs board.sweep every fifteen minutes, the safety net; a reviewer has no
+  schedule;
+- a stage run's end starts a board check: every agent is sent its own
+  job.run_completed events (internalEvents and the run-end provider, one
+  bearer secret), and its one routing.run-end rule matches exactly its stage
+  rules' route ids, so a board check (never a stage run) cannot start
+  another. A builder's rule queues board.sweep (scheduled_tasks.run_async:
+  Agency waits 15 seconds for the rule and a pass takes longer) for exactly
+  the boards its schedule sweeps, and its `board-check` internal rule does
+  the same; a reviewer's dispatches that task to her team's builder. Each
+  stops in preRun and grants no tools;
 - every swept stage's stall_minutes outlasts its rule's runTimeoutSecs plus
   queue wait, so the sweep never counts a live run as stalled;
 - the runner per role (builder claude-cli, reviewer codex);
@@ -121,7 +131,31 @@ ALLOWLIST = {
 }
 
 RUNNER = {BUILDER: "claude-cli", REVIEWER: "codex"}
-BOARD_CHECK_CRON = "*/2 * * * *"
+# The schedule is the safety net: a stage run's end starts the board check.
+BOARD_CHECK_CRON = "*/15 * * * *"
+# A stage run's end, sent back to the daemon that ran it: the event, the
+# routing group (and provider, and subscription) that receives it, its one
+# rule, and the secret both ends of the loopback read the bearer from.
+RUN_END = "run-end"
+RUN_END_RULE = "board-check-on-run-end"
+RUN_END_SUBSCRIPTION = {
+    "name": RUN_END,
+    "eventTypes": ["job.run_completed"],
+    "targetPath": "/hooks/internal/run-end",
+    "bearerSecretKey": "AGENCY_INTERNAL_EVENT_TOKEN",
+}
+RUN_END_PROVIDER = {
+    "name": RUN_END,
+    "routePath": RUN_END_SUBSCRIPTION["targetPath"],
+    "signatureStrategy": "bearer",
+    "hmacSecretKey": RUN_END_SUBSCRIPTION["bearerSecretKey"],
+}
+# The internal task a reviewer's run-end rule dispatches to her builder, and
+# the tools the run-end rules call in preRun: a builder queues the sweep, a
+# reviewer dispatches the task.
+BOARD_CHECK_TASK = "board-check"
+RUN_ASYNC = "agency_tools.scheduled_tasks.run_async"
+DISPATCH_TASK = "agency_tools.runtime.dispatch_task"
 # board.sweep's default; a stage's stall window must outlast its run timeout
 # plus time queued behind a full slot.
 DEFAULT_STALL_MINUTES = 240
@@ -338,8 +372,9 @@ def check_agent(agent, role, ws, repos, cited, findings):
 
     routing = config.get("routing") or {}
     stages = {}
+    board_checks = list((routing.get(RUN_END) or {}).get("rules") or [])
     for group, body in routing.items():
-        if group == "schedule":
+        if group in ("schedule", RUN_END):
             continue
         for rule in (body or {}).get("rules") or []:
             name = rule.get("name", "?")
@@ -347,6 +382,9 @@ def check_agent(agent, role, ws, repos, cited, findings):
                 findings.append(f"{agent}/{name}: stage rules belong in routing.internal, not routing.{group}")
                 continue
             stage = stage_of(rule)
+            if stage == BOARD_CHECK_TASK:
+                board_checks.append(rule)  # not a stage; check_run_end pins it
+                continue
             if stage is None:
                 findings.append(f"{agent}/{name}: condition must be equals taskType")
                 continue
@@ -380,21 +418,22 @@ def check_agent(agent, role, ws, repos, cited, findings):
             check_run_token_gh(agent, ws, name, rule.get("messageTemplate"), findings)
 
     schedule_rules = ((routing.get("schedule") or {}).get("rules")) or []
-    for rule in schedule_rules:
+    for rule in schedule_rules + board_checks:
         name = rule.get("name", "?")
         steps = rule.get("preRun") or []
         if not steps or steps[-1].get("tool") != ALWAYS_STOP:
-            findings.append(f"{agent}/{name}: schedule preRun must end in {ALWAYS_STOP}")
+            findings.append(f"{agent}/{name}: preRun must end in {ALWAYS_STOP}")
         if rule.get("tools"):
-            findings.append(f"{agent}/{name}: schedule rule grants tools to an LLM run that must never happen")
+            findings.append(f"{agent}/{name}: grants tools to an LLM run that must never happen")
         declared = set(tool_names(rule.get("preRunTools")))
         for step in steps:
             if step.get("tool") not in declared:
                 findings.append(f"{agent}/{name}: preRun step {step.get('name')!r} calls an undeclared tool")
-        for tool in declared:
-            if tool != ALWAYS_STOP and not tool.startswith(BOARD):
-                findings.append(f"{agent}/{name}: preRun tool {tool} is outside {BOARD}*")
         check_template(agent, ws, name, rule.get("messageTemplate"), cited, findings)
+    for rule in schedule_rules:
+        for tool in tool_names(rule.get("preRunTools")):
+            if tool != ALWAYS_STOP and not tool.startswith(BOARD):
+                findings.append(f"{agent}/{rule.get('name', '?')}: preRun tool {tool} is outside {BOARD}*")
 
     if role == BUILDER:
         board_check = [r for r in schedule_rules if r.get("name") == "board-check"]
@@ -644,13 +683,20 @@ def check_teams(teams, envs, findings):
                                 f"expected exactly its team on their ports, {want!r}")
 
 
+def agent_config(root, agent):
+    """An agent's agency.yaml, or None when it cannot be read."""
+    try:
+        with open(os.path.join(root, "workspaces", agent, "agency.yaml"), encoding="utf-8") as handle:
+            return yaml.safe_load(handle) or {}
+    except OSError:
+        return None
+
+
 def sweep_boards(root, builder, boards, findings):
     """Each board.sweep step in a builder's schedule, with the config its
     `board` name resolves to in the builder's boards.json."""
-    try:
-        with open(os.path.join(root, "workspaces", builder, "agency.yaml"), encoding="utf-8") as handle:
-            config = yaml.safe_load(handle) or {}
-    except OSError:
+    config = agent_config(root, builder)
+    if config is None:
         return []  # check_agent already reported the missing agency.yaml
     swept = []
     for rule in ((config.get("routing") or {}).get("schedule") or {}).get("rules") or []:
@@ -666,6 +712,63 @@ def sweep_boards(root, builder, boards, findings):
     for name in sorted(set(boards) - {n for n, _ in swept}):
         findings.append(f"boards/{name}: in {builder}'s {BOARDS_FILE} but no board.sweep step sweeps it")
     return swept
+
+
+def check_run_end(root, agent, role, builder, findings):
+    """A stage run's end starts a board check. `agent` is sent its own
+    job.run_completed events, and its one run-end rule matches exactly its
+    stage rules, so nothing that is not a stage run starts one. A builder
+    queues the sweep of each board its schedule sweeps, in that rule and in
+    the `board-check` internal rule; a reviewer dispatches that task to
+    `builder`, her team's."""
+    config = agent_config(root, agent)
+    if config is None:
+        return  # check_agent already reported the missing agency.yaml
+    for key, want in (("internalEvents", RUN_END_SUBSCRIPTION), ("providers", RUN_END_PROVIDER)):
+        if config.get(key) != [want]:
+            findings.append(f"{agent}: {key} must be exactly {[want]!r} (its own run-end events, on loopback), "
+                            f"got {config.get(key)!r}")
+    routing = config.get("routing") or {}
+    internal = (routing.get("internal") or {}).get("rules") or []
+    asked = [rule for rule in internal if stage_of(rule) == BOARD_CHECK_TASK]
+    rules = (routing.get(RUN_END) or {}).get("rules") or []
+    if [rule.get("name") for rule in rules] != [RUN_END_RULE]:
+        findings.append(f"{agent}: routing.{RUN_END} must hold exactly the rule {RUN_END_RULE}, so a stage "
+                        f"run's end starts the board check")
+        return
+    rule = rules[0]
+    where = f"{agent}/{RUN_END_RULE}"
+    stage_routes = sorted(f"internal/{r.get('name')}" for r in internal if r not in asked)
+    matched = (rule.get("condition") or {}).get("in") or {}
+    if set(rule.get("condition") or {}) != {"in"} or matched.get("field") != "route_id" \
+            or sorted(map(str, matched.get("values") or [])) != stage_routes:
+        findings.append(f"{where}: condition must be route_id in exactly the stage rules {stage_routes}, "
+                        f"got {rule.get('condition')!r}")
+    calls = [{"tool": step.get("tool"), "args": step.get("args")} for step in (rule.get("preRun") or [])[:-1]]
+    if role == REVIEWER:
+        tool = DISPATCH_TASK
+        want = [{"tool": tool, "args": {"agent": builder, "task_type": BOARD_CHECK_TASK, "context": {}}}]
+        if calls != want:
+            findings.append(f"{where}: preRun must ask {builder}, her team's builder, for the board check "
+                            f"({want!r}), got {calls!r}")
+        if asked:
+            findings.append(f"{agent}: has a {BOARD_CHECK_TASK} internal rule; only a builder sweeps")
+    else:
+        tool = RUN_ASYNC
+        swept = sorted(str((step.get("args") or {}).get("board"))
+                       for swept_rule in (routing.get("schedule") or {}).get("rules") or []
+                       for step in swept_rule.get("preRun") or [] if step.get("tool") == SWEEP)
+        want = [{"tool": tool, "args": {"tool": SWEEP, "name": f"{BOARD_CHECK_TASK}-{board}",
+                                         "params": {"board": board}}} for board in swept]
+        if sorted(calls, key=repr) != sorted(want, key=repr):
+            findings.append(f"{where}: preRun must queue {SWEEP} for exactly the boards the schedule sweeps "
+                            f"({want!r}), got {calls!r}")
+        if len(asked) != 1 or any(asked[0].get(key) != rule.get(key) for key in ("preRun", "preRunTools")):
+            findings.append(f"{agent}: must have one {BOARD_CHECK_TASK} internal rule whose preRun and "
+                            f"preRunTools are {RUN_END_RULE}'s (its reviewer's run-end rule dispatches it)")
+    if sorted(tool_names(rule.get("preRunTools"))) != sorted([tool, ALWAYS_STOP]):
+        findings.append(f"{where}: preRunTools must be exactly {[tool, ALWAYS_STOP]}, "
+                        f"got {tool_names(rule.get('preRunTools'))}")
 
 
 def check_boards(root, builder, team, stages_by_agent, envs, findings):
@@ -771,6 +874,8 @@ def run(root, upstream):
     check_teams(teams, envs, findings)
     for builder, team in teams.items():
         check_boards(root, builder, team, stages, envs, findings)
+        for agent in filter(None, (builder, team["reviewer"])):
+            check_run_end(root, agent, roles[agent], builder, findings)
     check_vendored(root, roles, cited, upstream, findings)
     return findings
 
@@ -809,6 +914,9 @@ def self_test(repo_root):
     the cross-team ones set it against the second."""
     def internal(config, stage):
         return next(r for r in config["routing"]["internal"]["rules"] if stage_of(r) == stage)
+
+    def run_end(config):
+        return config["routing"][RUN_END]["rules"][0]
 
     teams = load_teams(repo_root, agent_roles(repo_root, []), [])
     if len(teams) < 2 or not all(team["reviewer"] for team in teams.values()):
@@ -854,6 +962,36 @@ def self_test(repo_root):
         ("code-review without post review", reviewer, lambda c: internal(c, "code-review").__setitem__(
             "tools", [t for t in internal(c, "code-review")["tools"] if t.get("module.python") != POST_REVIEW]),
          "'agency_tools.scarlett.post_review']"),
+        ("no run-end events", reviewer, lambda c: c.pop("internalEvents"), "internalEvents must be exactly"),
+        ("run-end on another path", builder, lambda c: c["providers"][0].__setitem__(
+            "routePath", "/hooks/internal/other"), "providers must be exactly"),
+        ("no run-end rule", builder, lambda c: c["routing"].pop(RUN_END), f"must hold exactly the rule {RUN_END_RULE}"),
+        ("run-end misses a stage", builder, lambda c: run_end(c)["condition"]["in"]["values"].pop(),
+         "route_id in exactly the stage rules"),
+        ("board check starts a board check", builder, lambda c: run_end(c)["condition"]["in"]["values"].append(
+            f"internal/{BOARD_CHECK_TASK}"), "route_id in exactly the stage rules"),
+        ("run-end on every event", reviewer, lambda c: run_end(c).pop("condition"),
+         "route_id in exactly the stage rules"),
+        ("run-end sweeps inline", builder, lambda c: run_end(c)["preRun"][0].update(
+            tool=SWEEP, args={"board": "x"}), f"must queue {SWEEP}"),
+        ("run-end queues another board", builder, lambda c: run_end(c)["preRun"][0]["args"]["params"].__setitem__(
+            "board", "no-such-board"), "exactly the boards the schedule sweeps"),
+        ("run-end spawns LLM", builder, lambda c: run_end(c).__setitem__(
+            "preRun", run_end(c)["preRun"][:-1]), "must end in"),
+        ("run-end grants tools", reviewer, lambda c: run_end(c).__setitem__(
+            "tools", [{"module.python": "agency_tools.board.block"}]), "grants tools"),
+        ("run-end extra preRun tool", reviewer, lambda c: run_end(c)["preRunTools"].append(
+            {"module.python": "agency_tools.board.block"}), "preRunTools must be exactly"),
+        ("no board-check task", builder, lambda c: c["routing"]["internal"]["rules"].remove(
+            internal(c, BOARD_CHECK_TASK)), f"must have one {BOARD_CHECK_TASK} internal rule"),
+        ("board-check task differs", builder, lambda c: internal(c, BOARD_CHECK_TASK).__setitem__(
+            "preRun", copy.deepcopy(run_end(c)["preRun"])[1:]), f"must have one {BOARD_CHECK_TASK} internal rule"),
+        ("reviewer asks another builder", reviewer, lambda c: run_end(c)["preRun"][0]["args"].__setitem__(
+            "agent", other_builder), "her team's builder"),
+        ("reviewer sweeps", reviewer, lambda c: c["routing"]["internal"]["rules"].append(
+            {"name": BOARD_CHECK_TASK, "condition": {"equals": {"field": "taskType", "value": BOARD_CHECK_TASK}},
+             "messageTemplate": "templates/board-check.md", "preRunTools": run_end(c)["preRunTools"],
+             "preRun": run_end(c)["preRun"], "tools": []}), "only a builder sweeps"),
     ]
     failures = []
     # Scratch under the repo (gitignored .validate.*/), never the boot disk.
@@ -1106,7 +1244,8 @@ def main():
         print(finding)
     if findings:
         return 1
-    print("check_workspace: OK — stages, allowlists, timeouts, board check and concurrency match the design")
+    print("check_workspace: OK — stages, allowlists, timeouts, board check, run-end rules and concurrency "
+          "match the design")
     return 0
 
 
