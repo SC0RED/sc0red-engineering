@@ -18,7 +18,7 @@ The board is the state. Every two minutes, each builder's `board-check` schedule
 
 | Column | Agent | Stage (taskType) | Ends with |
 |---|---|---|---|
-| New → Triage | Patch | `triage-<board>` | `board.rate_value` (the issue's `## Business value` section and the Business Value field, per that board's guide; → Backlog), or `board.block` |
+| New → Triage | Patch | `triage-<board>` | `board.rate_value` (the issue's `## Business value` section, and the Business Value and Velocity fields, per that board's guide and `estimation.md`; → Backlog), or `board.block` |
 | Plan → Planning | Patch | `plan` | `board.submit_plan` (→ Plan Review), `board.propose_split`, or `board.block` |
 | Plan Review | Scarlett | `plan-review` | `board.post_verdict` (approve → Ready for Development) |
 | Ready for Development → In Development | Patch | `build` | `board.open_for_review` (→ Code Review) |
@@ -30,7 +30,7 @@ Rollout order for the single-trunk hotfix: the agency-tools release whose `board
 
 Rollout order for the run-failure retry: the agency-tools release whose `board.sweep` writes the `waiting for a new release` record and retries it must be synced into `current` (`make sync-tools`) and Patch's daemon restarted onto it. Until then a run-failure block waits in Blocked for a person, and a card blocked before that release keeps its old `waiting for you` record and is never retried on its own.
 
-Rollout order for Triage: the agency-tools release with `board.rate_value` and the Triage column must be synced into `current` (`make sync-tools`) before this workspace is installed. An older release refuses the `Triage` stage in `boards.json` and the whole sweep stops, planning and builds included. Bare `make`'s `tool-refs` check, run against the synced release, fails until then.
+Rollout order for Triage: the agency-tools release with `board.rate_value` taking `velocity` and `velocity_justification` (SC0RED/agency-tools#838) and the Triage column must be synced into `current` (`make sync-tools`) before this workspace is installed. An older release refuses the `Triage` stage in `boards.json` and the whole sweep stops, planning and builds included. Bare `make`'s `tool-refs` check, run against the synced release, fails until then.
 
 Each board rates with its own guide. A board's `Triage` stage in `boards.json` names its own task type, whose rule and template cite that board's guide: Winston's is `triage-winston`, citing engineering-standards `shared/business-value-winston.md`. A board with no `Triage` stage leaves its New cards in New, unrated; NeuroBloom has none until its own guide is in.
 
