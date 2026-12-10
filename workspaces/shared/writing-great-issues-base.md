@@ -70,14 +70,42 @@ Every issue body and plan comment uses the same ordered spine:
 5. **Approach** — the proposed change in plain English, plus *Alternatives Considered* — name the existing pattern with a path (e.g., *"considered reusing `OperationProgressHub` — rejected because X"*) or state plainly that none applies and why. This is the reuse check; it is not optional.
 6. **Acceptance Criteria** — Given/When/Then, testable. Each criterion can be checked deterministically.
 7. **Definition of Done** — including the regression test (bug) or coverage scope (feature/task) that proves the work landed correctly.
-8. **Production Signal** *(features and perf-fix tasks)* — telemetry, metric, or observation that confirms it's working post-deploy. Distinct from acceptance criteria, which only proves correctness in test.
-9. **Rollback** *(conditional — only when irreversible)* — DB migrations, schema changes, deleted data, infra mutations, anything where `git revert` doesn't fully restore prior state. For ordinary code changes, omit this section entirely.
+8. **Steps to Verify**: numbered steps a person follows in the deployed environment to see the change for themselves, each with what they should see. Required on every issue; see [Steps to Verify](#steps-to-verify) below.
+9. **Production Signal** *(features and perf-fix tasks)* — telemetry, metric, or observation that confirms it's working post-deploy. Distinct from acceptance criteria, which only proves correctness in test.
+10. **Rollback** *(conditional — only when irreversible)* — DB migrations, schema changes, deleted data, infra mutations, anything where `git revert` doesn't fully restore prior state. For ordinary code changes, omit this section entirely.
 
-The per-type docs specialize section 2–8 with examples. Section 1 and the conditionality of 8–9 are universal.
+The per-type docs specialize sections 2–9 with examples. Sections 1 and 8 and the conditionality of 9–10 are universal.
 
 ### Silent sections don't appear
 
 Don't write `N/A — reason` or *"none applicable"* under a heading. If a section produced no content during planning, omit it. The discipline is *consideration*, not *prose*. You walk through every check during planning; you write up only the ones that produced findings the reader needs.
+
+**Steps to Verify** is the one section that is never omitted. When a person cannot see the change, it is one sentence saying so (below).
+
+### Steps to Verify
+
+After a card reaches **Deployed to Development**, a person checks it and moves it on. That person did not build the change and does not read code. Acceptance Criteria prove correctness in tests; they do not tell a person what to click or look at. Steps to Verify does, and it is not the Acceptance Criteria restated.
+
+- **What each step says.** Where to go (screen, mailbox, calendar, board, command), what to do, and what they should see. Say once what they would see if it were broken.
+- **Safe to run.** Steps never send a real message to a family or staff member, never charge a card, and never change a real client's record. Use the product's own test accounts, dry runs, or read-only looks. If the only way to see the change is a real event, the steps say what to watch for and where, when it next happens.
+- **Written in the plan, corrected in the build.** The plan carries the section. The builder corrects it when the build differs. When the card moves to **Deployed to Development**, the builder posts the final steps as a comment that starts with the heading `## Steps to Verify`, so the person verifying finds them at the bottom of the card.
+- **When a person cannot see the change** (a refactor, a test-only change, an internal contract), the section is one sentence saying so and naming the evidence that stands in: the check that ran, the log line, the deploy that passed.
+
+**Bad:**
+
+> Confirm the badge logic uses `store.selectedCompanyCount` and that the three acceptance criteria pass.
+
+It sends the reader to the code and the tests, and gives them nowhere to go and nothing to look at.
+
+**Good:**
+
+> 1. Sign in to the development site with the test account and open the target list "Verification sample".
+> 2. On the Discover tab, tick 3 companies on page 1. The badge above the table shows 3.
+> 3. Click Next Page and tick 2 more. The badge shows 5. If it were broken, the badge would show 2.
+
+**Good, when there is nothing to see:**
+
+> Nothing changes on any screen; this moves retry logic into one file. The evidence is the existing retry test suite passing unchanged in the PR's `make` run and the development deploy finishing green.
 
 ---
 
@@ -156,10 +184,11 @@ Sometimes you can't finish investigation before posting a plan.
 
 ## Author Self-Check
 
-Before moving to Plan Review, three quick checks on the artifact:
+Before moving to Plan Review, four quick checks on the artifact:
 
 1. **5-second test on the title.** Read it cold. Could a teammate unfamiliar with parent context describe in plain English what the work is, in five seconds? If not, rewrite.
 2. **Headline test on paragraph 1.** First sentence alone should answer "what is being proposed / what changed / what's blocking." If you started with *"I picked this up because…"* or *"Per the protocol…"*, move the headline up.
 3. **Estimation visible at the top?** Risk / Intensity / SP / Velocity appear before any prose. If they're buried, move them up.
+4. **Could a stranger follow the Steps to Verify?** Each step names a place, an action, and what they should see, and none of them touches a real family, staff member, card, or client record.
 
 Beyond those, the discipline applied during planning (evidence-first investigation, the review checks, scope boundaries, estimation) is what determines whether the plan is right. The self-check verifies the *artifact* communicates that work — not whether the work happened.

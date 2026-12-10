@@ -11,7 +11,8 @@ The bug body / plan comment uses these sections in this order. Sections marked *
 5. **Approach** — the fix in plain English: which files change, which are new, and what does NOT change (scope boundaries). Include *Alternatives Considered* — name the existing pattern with a path, or state plainly that none applies and why. Reuse check is not optional.
 6. **Acceptance Criteria** — Given/When/Then. Each criterion is a test that fails today and passes after the fix.
 7. **Definition of Done** — coverage expectations and the regression test that would have caught this bug. The regression test is the most important artifact a bug ships — write it before the fix, watch it fail, implement the fix, watch it pass.
-8. **Rollback** *(conditional)* — only when the change is irreversible. `git revert` is not a rollback section.
+8. **Steps to Verify**: the reproduction steps run again in the deployed environment, in plain words, now ending in the fixed behavior. Say what the person should see and what the bug looked like, so they can tell the two apart. Rules for the section are in the base doc.
+9. **Rollback** *(conditional)* — only when the change is irreversible. `git revert` is not a rollback section.
 
 ---
 
@@ -33,3 +34,9 @@ The bug body / plan comment uses these sections in this order. Sections marked *
 > - *Given* 5 companies are selected and the user deselects 2, *when* the badge re-renders, *then* it shows 3.
 >
 > **Definition of Done:** Unit test in `discover-tab.component.spec.ts` setting selection Map to 5 entries and `searchResults` to a 2-entry subset, asserting badge shows 5. Existing `discover-tab.spec` suite passes. Manual verification on dev with multi-page data.
+>
+> **Steps to Verify:**
+> 1. Sign in to the development site with the test account and open any target list with more than one page of Discover results.
+> 2. On the Discover tab, tick 3 companies on page 1. The badge shows 3.
+> 3. Click Next Page. The badge still shows 3. Before the fix it dropped to 0 here.
+> 4. Tick 2 more on page 2. The badge shows 5.
