@@ -11,8 +11,9 @@ Stories carry user-facing intent. The planning emphasis is requirements clarity 
 5. **Approach** — the design in plain English: which files change, which are new, what existing pattern is being followed (with a path to the precedent), what the smallest shippable increment is. Include *Alternatives Considered* — name the rejected design alternatives and why. Reuse check is not optional.
 6. **Acceptance Criteria** — Given/When/Then. Each criterion is testable and traces back to the Job to be Done.
 7. **Definition of Done** — coverage expectations: integration test for the user flow, unit tests for new logic, named edge cases each get their own test.
-8. **Production Signal** — how we'll know it's working post-deploy: the metric, telemetry event, or observation. Distinct from acceptance criteria, which only proves correctness in test. *"Time-to-first-result drops below 2s on the dashboard panel"* is a production signal; *"the unit test passes"* is not.
-9. **Rollback** *(conditional)* — only when the change is irreversible (schema migration, data shape change, infra mutation). `git revert` is not a rollback section.
+8. **Steps to Verify**: the user flow from the Job to be Done, walked once by hand in the deployed environment: where to go, what to do, and what the person should see at each step. Rules for the section are in the base doc.
+9. **Production Signal** — how we'll know it's working post-deploy: the metric, telemetry event, or observation. Distinct from acceptance criteria, which only proves correctness in test. *"Time-to-first-result drops below 2s on the dashboard panel"* is a production signal; *"the unit test passes"* is not.
+10. **Rollback** *(conditional)* — only when the change is irreversible (schema migration, data shape change, infra mutation). `git revert` is not a rollback section.
 
 ---
 
@@ -36,5 +37,11 @@ Stories carry user-facing intent. The planning emphasis is requirements clarity 
 > - *Given* the toggle is on, *when* the user toggles it off, *then* all companies reappear and the badge shows 10.
 >
 > **Definition of Done:** Backend integration test seeding 10 companies (5 with contacts), asserting filtered and unfiltered queries return the right counts. Frontend unit test asserting query param is included when toggle is on. End-to-end verification on dev. Pagination edge case (toggle on with 0 matches in current page range) covered.
+>
+> **Steps to Verify:**
+> 1. Sign in to the development site with the test account and open a target list where some companies have contacts and some do not.
+> 2. On the Evaluate tab, turn on "Has Contacts" in the toolbar. Only rows with the contacts icon remain, and the badge shows that smaller count.
+> 3. Go to page 2. The toggle is still on and every row has the contacts icon. If it were broken, rows without the icon would appear or the toggle would be off.
+> 4. Turn the toggle off. Every company is back.
 >
 > **Production Signal:** Toggle usage event recorded in product analytics (`evaluate_filter_toggled` with `filter=has_contacts`). Look at week-over-week usage 7 days post-deploy.

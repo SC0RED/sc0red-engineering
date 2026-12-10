@@ -69,7 +69,8 @@ Read the code the plan names, at the trunk's head, read-only: `scarlett_checkout
 - a wrong or unsafe change, such as a design that duplicates code that already does the job (constitution §4; cite the existing path);
 - a broken build or deploy;
 - harm to data, money or privacy, including an irreversible change (money moved, messages sent to people, data a revert can't restore) with no stated rollback or no plan to ship alone;
-- acceptance criteria the planned work can't meet.
+- acceptance criteria the planned work can't meet;
+- no **Steps to Verify** section, or steps that are not safe to run (writing-great-issues-base.md, "Steps to Verify", above). How the steps are worded is a build note.
 
 Each blocking finding is a `[must-fix]` bullet with an id (B1, B2, ...). It names what is wrong and where in the plan, gives the right shape, and cites the constitution section. It also states the failure scenario and its likelihood, as likelihood.md (above) defines them. A finding that the rating says doesn't block is a build note.
 

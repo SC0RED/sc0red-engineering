@@ -58,7 +58,8 @@ appear only when they apply.
    freely here — a plain sentence has already carried the meaning.
 4. **Verification** — the commands run and what each one proves. When a
    behavior is argued from a contract rather than executed, say which, and say
-   why no harness covers it.
+   why no harness covers it. The PR does not repeat the card's Steps to
+   Verify; they live on the card, where the person verifying looks.
 5. **Decisions log** — choices made and the reason, including any departure
    from what the dispatch asked for. Reviewer feedback that reversed an earlier
    claim gets a line here.

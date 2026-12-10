@@ -15,8 +15,9 @@ Tasks are technical work that isn't a user-facing feature and isn't a bug — re
    - Performance fix: benchmark or test asserting the improvement.
    - Infra / devex: end-to-end verification on the branch before push, documented in the PR.
    - Dependency upgrade: full local validation suite plus targeted manual checks for deprecated API usage.
-8. **Production Signal** *(conditional — perf and infra tasks)* — the metric or observation that confirms the task delivered the cost reduction it promised. CloudWatch metric, log volume change, build-time dashboard, etc.
-9. **Rollback** *(conditional)* — only when the change is irreversible (schema migration, infra mutation, dependency upgrade with non-trivial revert path). `git revert` is not a rollback section.
+8. **Steps to Verify**: when the task changes something a person can see (a faster screen, a new command, a changed build), the steps to see it in the deployed environment. When it does not (a refactor, a test-only change, an internal contract), one sentence saying so and naming the evidence that stands in: the check that ran, the log line, the deploy that passed. Rules for the section are in the base doc.
+9. **Production Signal** *(conditional — perf and infra tasks)* — the metric or observation that confirms the task delivered the cost reduction it promised. CloudWatch metric, log volume change, build-time dashboard, etc.
+10. **Rollback** *(conditional)* — only when the change is irreversible (schema migration, infra mutation, dependency upgrade with non-trivial revert path). `git revert` is not a rollback section.
 
 ---
 
@@ -38,5 +39,10 @@ Tasks are technical work that isn't a user-facing feature and isn't a bug — re
 > - *Given* `batch_end` completes, *when* the frontend renders, *then* the success state replaces "Finalizing…".
 >
 > **Definition of Done:** Engine integration test processing a 10-row batch and asserting `completed_count == 10` before `batch_end` completes. Frontend unit test for the "Finalizing…" state transition. Manual e2e on dev with a 500-row CSV.
+>
+> **Steps to Verify:**
+> 1. Sign in to the development site with the test account and upload the 500-row sample CSV to a new target list.
+> 2. Watch the progress bar. It climbs steadily to 100% and then shows "Finalizing…" for a few seconds before the success message.
+> 3. If it were broken, the bar would sit near 90% for 30 seconds or more with no message.
 >
 > **Production Signal:** Median time from "100% progress" to "success" state in the upload completion CloudWatch metric should drop from ~60s to ~5s post-deploy. Check 7 days after deploy.
