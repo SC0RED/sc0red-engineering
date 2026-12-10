@@ -98,7 +98,7 @@ Use these as questions to ask yourself during planning. They become content in t
 - *Caching.* Cache rarely-changing values; don't cache frequently-changing ones; if caching, name the invalidation strategy.
 
 **Structural quality**
-- *God files / missing abstractions / implicit coupling.* If the bug or feature was caused by one of these, the structural fix IS part of the change. If the pattern exists nearby but didn't cause this, file a follow-up rather than scope-creep.
+- *God files / missing abstractions / implicit coupling.* If the bug or feature was caused by one of these, the structural fix IS part of the change. If the pattern exists nearby but didn't cause this, leave it out of this change; [likelihood.md](likelihood.md) says whether it becomes an issue.
 
 The **revert test** for whether a structural fix is in scope: could someone revert the structural change without reintroducing the bug? If yes, separate concerns — separate PR. If no, ship together.
 

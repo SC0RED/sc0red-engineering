@@ -110,7 +110,7 @@ AI agents optimize for their own implementation speed by default. This produces 
 - **Never skip tests to save time.** Write them. You can generate 50 test cases in the time it takes a human to write 2.
 - **Never use unclear names to save keystrokes.** `filteredCompaniesWithContacts` is better than `filtered` every time.
 - **Never copy-paste and modify when you could parameterize.** The 30 seconds you save creates a divergent implementation that costs hours to debug.
-- **Never leave TODO comments for things you could do now.** If it's in scope, do it. If it's out of scope, file a ticket. TODOs are where intentions go to die.
+- **Never leave TODO comments for things you could do now.** If it's in scope, do it. If it's out of scope, [likelihood.md](likelihood.md) says whether it becomes an issue or a line in the pull request. TODOs are where intentions go to die.
 
 ---
 

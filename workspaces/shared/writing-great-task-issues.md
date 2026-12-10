@@ -6,7 +6,7 @@ Tasks are technical work that isn't a user-facing feature and isn't a bug — re
 
 1. **Estimation** — Risk / Intensity / SP / Velocity, top of the body.
 2. **Motivating Cost** — what cost is this paying down, or what capability is it unlocking? Specific. *"This file has 8 active bugs traced to its 600-line god-method"* is a reason. *"It's old"* is not. Tasks tempt vague framing — push for a concrete cost.
-3. **Scope** — what's in, what's explicitly out. Tasks attract scope creep more than any other issue type. Every "while I was in here" idea is either explicitly excluded or filed as a follow-up.
+3. **Scope** — what's in, what's explicitly out. Tasks attract scope creep more than any other issue type. Every "while I was in here" idea is explicitly excluded; [likelihood.md](likelihood.md) says whether it becomes an issue.
 4. **Current State** — the existing shape, honestly described. For refactors, show the divergence being collapsed (with file paths). For dependency upgrades, the current version + any deprecated APIs in use. For infra work, what's broken or missing today.
 5. **Approach** — the design in plain English: files added, modified, *deleted*. Sequence — which steps must be ordered. For refactors, a 2-sentence before/after sketch. For perf work, the measurable improvement (ms → ms, QPS → QPS). Include *Alternatives Considered* — name rejected alternatives, especially "do nothing" or "smaller scope" if those were considered.
 6. **Acceptance Criteria** — observable end state, deterministically verifiable. *"`grep -r 'attemptCount\|backoffMs' --include='*.ts'` returns hits only in `lib/retry.ts` and its tests"* is a criterion. *"Retry logic is consolidated"* is not.

@@ -63,7 +63,7 @@ appear only when they apply.
    from what the dispatch asked for. Reviewer feedback that reversed an earlier
    claim gets a line here.
 6. **Open questions** *(conditional)* — what needs an operator's answer, and
-   what follow-up work this deliberately leaves undone.
+   what this deliberately leaves undone, and "Noticed, not filed": one line for each thing seen outside the card that [likelihood.md](likelihood.md) says is not an issue.
 
 **Length.** The Problem section earns as many words as it takes to be
 understood; everything else is sized to the diff. A forty-line change with a

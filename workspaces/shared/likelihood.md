@@ -34,6 +34,25 @@ coincide is "unlikely" at most unless you show they routinely coincide.
 Only a "very likely" or "likely" finding blocks. An "unlikely" or "very unlikely"
 one is reported and doesn't block.
 
+## When something noticed becomes an issue
+
+The same rating decides whether something an agent notices, outside the card in
+hand, is filed as an issue. File one only when at least one of these is true:
+
+- **It is happening.** There is evidence it went wrong for a family, a staff
+  member or a run: a record, a log line, a failed command. Quote the evidence.
+- **It blocks the card in hand.** The card says so and names the issue.
+- **It is "very likely" or "likely"**, with the whole failure scenario above.
+
+Anything else isn't filed. It gets one line in the pull request, under "Noticed,
+not filed", or in the plan when there is no pull request. That covers an
+"unlikely" or "very unlikely" scenario, a refactor, a test tidy-up, and a
+duplicate nobody is hurt by. A clean-up is done by a card that already changes
+that code, or not at all.
+
+Before filing, search the repo's open issues. When one covers it, add the
+evidence there and don't file a second.
+
 ## At the round cap
 
 A plan review runs at most two rounds. If findings are still unfixed after round
