@@ -19,9 +19,28 @@ it is rated "likely" or "very likely". The rating and the rule are in
 These are the owner-only calls:
 
 - **money:** billing, charges, refunds, credits, prices;
-- **copy:** new or changed words that families or staff read;
-- **clinical judgment;**
-- **policy:** what the practice or product promises, allows or refuses.
+- **legal and regulatory:** anything that needs counsel or a regulator's read
+  (for example, whether a feature is a medical device, or a biometrics law);
+- **settings and access:** repository settings, rulesets, permissions, keys;
+- **practice policy:** what a practice charges, promises or refuses its
+  families (Winston).
+
+Product calls are **not** owner calls: defaults, ranges, layout, what a screen
+shows, when something celebrates, and the words families, survivors or staff
+read. Neither is a clinical-adjacent default. The owner is not a clinician, and
+asking him adds delay without adding judgment (owner, 2026-12-10). Whoever
+reaches one decides it:
+
+- Patch decides it while planning, picking the conservative option.
+- Patch writes it into the plan as a decision: "Decided: ... because ...".
+- Scarlett reviews it like any other part of the plan.
+
+Keep clinical claims out of the product rather than asking for one to be
+approved. For example, a default goal is shown as an editable starting point,
+never as a prescription. Copy still follows the family-copy rule: no promise
+without a path that keeps it. A **new or changed promise** to families (for example, "we reply
+within 24 hours") is practice policy, so it stays an owner call even when it
+appears in product copy.
 
 If the work needs one of these calls and the issue doesn't already settle it,
 whoever reaches it (Patch while planning, Scarlett while reviewing) blocks the

@@ -83,7 +83,7 @@ A sub-issue that builds on groundwork is rated as the work will stand once that 
 **Touching unfamiliar, poorly-documented, low-coverage code.** The combination is the danger. Ways to reduce the risk:
 
 - Split the work: first refactor the confusing parts and add coverage, *then* make the intended change on top of the improved foundation.
-- Wrap the confusing code behind a clean interface, solve the problem, and file a follow-up for the underlying cleanup.
+- Wrap the confusing code behind a clean interface, and solve the problem. The underlying cleanup is filed only when [likelihood.md](likelihood.md) says so.
 
 **Changing architecture.** New boundaries, new failure modes. Ways to reduce the risk:
 
