@@ -99,7 +99,7 @@ revert one part without reintroducing the bug or breaking the feature? Then it's
 a separate concern. (A warranted structural refactor is a valid fix — but it is
 its own designed, scoped, signed-off change per §1, not a rider.)
 
-Minimal describes the change, not the pull request. A PR is a deploy: it carries
+Minimal describes the change, not the pull request. A PR is a deployable unit: it carries
 every finished commit that is ready to ship together, and small fixes wait for
 the next one, except in the cases [shipping.md](shipping.md) says ship alone.
 

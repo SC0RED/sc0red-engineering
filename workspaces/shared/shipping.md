@@ -2,7 +2,7 @@
 
 This is how work goes from a branch on the Mac to production. It applies to every repo the fleet touches, and to every agent and session working in one.
 
-The principle: **verification happens locally; a pull request is a deploy.** GitHub Actions confirm work we already know passes. They are not where we find out whether it passes.
+The principle: **verification happens locally; a pull request is a finished, deployable unit.** GitHub Actions confirm work we already know passes. They are not where we find out whether it passes.
 
 ## 1. `make` is the CI
 
@@ -46,8 +46,8 @@ The principle: **verification happens locally; a pull request is a deploy.** Git
 For the three cases above, the `make` and the review still apply: a production fix is when an unreviewed change does the most harm. Urgency never lifts a freeze: a change to frozen paths needs the lead's decision.
 
 **Size:**
-- **One concern** ([constitution §6](constitution.md)) applies to each commit. A PR is a deploy and can carry many commits. Steps toward one change are commits on one branch, not a stack of tiny PRs.
-- A backlog of already-reviewed changes waiting on the same deploy can ship as **one batch PR**, with one `make` and one deploy, when they are safe to deploy together. Its body lists each change, names any that depend on another, and says how each recovers if it goes wrong.
+- **One concern** ([constitution §6](constitution.md)) applies to each commit. A PR is a deployable unit and can carry many commits. Steps toward one change are commits on one branch, not a stack of tiny PRs.
+- A backlog of already-reviewed changes can ship as **one batch PR**, with one `make`, when they are safe to deploy together. Its body lists each change, names any that depend on another, and says how each recovers if it goes wrong.
 - A change that moves money or sends messages to people, a data change a code revert can't undo, and an owner ruling don't ride in a batch with unrelated work.
 - A batch can exceed a repo's blast-radius budget, which measures the whole branch: state the exception in the repo's gate configuration, as the budget's rule requires. Use a `branch=limit` entry in `BLAST_RADIUS_EXCEPTIONS` where the gate supports one. Where it doesn't yet, raise the limit in that batch, say why in the PR body, and put it back in the next change ([#20](https://github.com/SC0RED/agency-standards/issues/20)).
 - Once the batch merges, close each original with "Merged in #N (sha)".
@@ -59,7 +59,7 @@ For the three cases above, the `make` and the review still apply: a production f
 
 **Never manufacture machine load to prove timing**, at any stage (build, review or after the merge). The Mac is shared with the owner and every other builder: no busy loops, `yes` or stress tools, and never the whole suite under load. To prove a fix for a test that was flaky under load, drive the timing through the test's own injectable clock or delay, the way the fix exercises it, and repeat the ONE test (`cargo nextest run -E 'test(=<full::test::path>)'`, an exact match, with `binary(<name>)` added when the path repeats across binaries, or the repo's equivalent; through the lock, under `timeout 600`). An issue whose acceptance asks for stressed full-suite runs is met by that proof; say so on the PR.
 
-## 5. Merge means deploy
+## 5. Merge, then deploy
 
 - **Ready to merge** means:
   - Actions are green on the head commit;
@@ -68,7 +68,8 @@ For the three cases above, the `make` and the review still apply: a production f
   - `make-verified` passed on the PR's head, and `astra-verify` passed on it against the base branch. A push needs both again, because the gate records them per commit. When the base moved, rerunning `astra-verify` compares the base tip the last verdict recorded and reviews what the base brought in; after a pass, that isn't a new review round.
 - **A change a person built gets Scarlett's status from the board, never from a key**, in the repos the agents' boards cover: `SC0RED/winston-agency`, `SC0RED/agency-tools` and `SC0RED/Agency` (project SC0RED/1), and `neurobloom-lilly/neurobloom-app`, `-backend`, `-infra`, `-mcp` and `-website` (project neurobloom-lilly/2). Post the plan as a comment on the issue before building: Scarlett reviews the diff against it and blocks a PR whose issue has none. Open the PR with `Refs #<issue>` (not `Closes` or `Fixes`: a closing keyword makes GitHub's own project automation move the card to In Development when the PR opens and off the board's path when it merges, and Patch then blocks or cannot finish the card) after `make-verified` and `astra-verify` pass, wait for CI to be green on the head, then move the issue's card to **Code Review** (not In Development: that column is where Patch builds). Scarlett picks the card up within a few minutes, runs her own Astra review of the head and posts the status; Patch then merges. If she finds a problem or CI is red, the card passes to Patch, who fixes the PR, and each new head brings her back. The builder's machine needs no 1Password access and never runs `scarlett-review`. In any other repo the board does not see the card: ask the lead, whose machine posts the status at the merge.
 - Merge with `--match-head-commit <full sha>`, so that nothing lands that wasn't verified. The gate refuses `gh pr merge` without that pin, or when Scarlett's `scarlett/review/<base>` success from `sc0red-scarlett` is neither on that exact head already (her newest status for it decides) nor posted by `scarlett-review` at the merge, and refuses `--auto` and `--admin`. CI, an up-to-date branch and Scarlett's status are the ruleset's to enforce (below), so the gate doesn't check them again at the merge. A batch uses a merge commit, which keeps each change's history. That doesn't make a change safe to revert: a later change can depend on it, and no revert undoes a charge or a sent message, which is why the PR states recovery. A single-concern PR can squash.
-- Watch the deploy to completion, including a *failed* run, not just the new sha appearing. Then confirm the product works, not only the health checks.
+- **Merging puts the change on the trunk; when it deploys depends on the repo.** `SC0RED/Agency`, `SC0RED/winston-agency` and `SC0RED/agency-tools` are deployed together once a night by Agency's scheduled deploy, which carries everything merged since the last one. There, only a PR whose head branch starts with `hotfix/` deploys at merge. Any other repo deploys at merge when its own deploy workflow runs on the merge: look at the Actions runs the merge started.
+- Whoever merges a change that deploys at merge, a hotfix included, watches that deploy to completion, including a *failed* run, not just the new sha appearing, then confirms the product works, not only the health checks. A change that waits for the nightly deploy is verified after it, from its issue's Steps to Verify.
 - Never use `--admin` or `--no-verify`, and never dismiss a security finding, without the lead's decision.
 
 **On a trunk with the ruleset, GitHub enforces the same rules**, so they hold for the web UI and any machine, not only Claude sessions on the Mac. A merge into that trunk needs: each required check green, the branch up to date with the trunk, every review thread resolved, and nobody bypasses it, admins included. Every required check is pinned to the App that must post it: Actions checks to GitHub Actions, and `scarlett/review/<trunk>` to `sc0red-scarlett`. A status of the same name from anyone else doesn't count. Scarlett's is posted only by `scarlett-review` (run by the reviewer, or by the gate at a merge that doesn't find it), after it checks CI and the Astra record, so a PR merged the normal way has green CI on its head and an Astra pass recorded for it against that trunk. Like the gate, that guards against mistakes, not a deliberate workaround: anything running as the owner can read Scarlett's App key (through the gate's service-account token in the login keychain, or the owner's own unlocked 1Password), as it can write the record files. An agent that must not have that power runs as a user without access to the key. A status belongs to one commit and names one base, so a new push, or a PR into another branch, needs it again. A repo without the ruleset relies on the gate alone, which sees only Claude sessions on the Mac. The gate refuses retargeting a PR (`gh pr edit --base`); close it and open a new one against the other base. A rollback of the gate goes with removing the ruleset's `scarlett/review/<trunk>` requirement, or nothing can merge.
@@ -90,5 +91,5 @@ This section is for the shared Mac only.
 ## Why
 
 - Actions minutes are a budget, and PR-by-PR pushing has used up the org's monthly allowance within days.
-- A PR per small step multiplies everything: Actions runs, review rounds, and production deploys of half-finished work.
-- Verifying locally first makes the PR's Actions run a confirmation. Each merge then ships something meaningful, once.
+- A PR per small step multiplies everything: Actions runs, review rounds, and half-finished work on the trunk.
+- Verifying locally first makes the PR's Actions run a confirmation. Each merge then lands something meaningful, once.
