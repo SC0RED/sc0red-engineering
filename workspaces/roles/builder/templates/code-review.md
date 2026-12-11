@@ -52,13 +52,13 @@ Work in the card's worktree under `/Volumes/SSD/Code/Github/sc0red/patch-runs/`,
 - **CI failed:** read the Actions log (`gh run view --log-failed`), fix the cause in this PR, run a new `make` through `make-verified /Volumes/SSD/tmp/intake-lock.sh` (SC0RED/agency-tools' `make` needs `AGENCY_CONTRACTS_DIR=<dir>/contracts`, where `<dir>` is a sparse clone of SC0RED/Agency's `development` with only `contracts/` checked out, which your token can read), then a new `astra-verify --base <base> --previous <verdict>`, and push.
 - **Review thread open:** address it in the code, or answer it with the reason, and resolve it.
 - **Branch behind its base:** rebase onto `origin/<base>`, the PR's own base and never another branch (a hotfix fix rebases onto `origin/production` only, so no unreleased trunk change reaches production). If the rebase is mechanical, resolve it, run a new `make` and review against `<base>`, and push. If resolving it changes meaning, call `board_block` with the conflict.
-- Every push invalidates Scarlett's status. The board check sends the new head back to her, and you merge only after her status is green on that head.
+- Every push invalidates Scarlett's status and ends this run: stop after the push, without waiting for CI on the new head. The board check sends a failed head back to you and a green one to her, and you merge only after her status is green on that head.
 
 Never retarget the PR: the gate refuses `gh pr edit --base` ("a retargeted PR is a different change against a base nobody reviewed"). A PR against the wrong base is a block, not a retarget.
 
 ## 3. Merge
 
-Merge only when required checks are green, the branch is up to date, threads are resolved, and GitHub already shows `scarlett/review/<base>` as success on the current head (`gh api --paginate repos/{{ repo | default("") }}/commits/<head sha>/statuses`, newest first, every page: the first status with that context is the latest, and it must be success from `sc0red-scarlett[bot]`). If her status is missing or not success, stop: the board check sends the head to her, and you are dispatched again after she has reviewed it.
+Merge only when required checks are green, the branch is up to date, threads are resolved, and GitHub already shows `scarlett/review/<base>` as success on the current head (`gh api --paginate repos/{{ repo | default("") }}/commits/<head sha>/statuses`, newest first, every page: the first status with that context is the latest, and it must be success from `sc0red-scarlett[bot]`). If a required check is still running, stop without waiting for it: the board check dispatches the card again once the checks have finished. If her status is missing or not success, stop: the board check sends the head to her, and you are dispatched again after she has reviewed it.
 
 Then run `gh pr merge <pr> --repo {{ repo | default("") }} --match-head-commit <full head sha>`. The gate checks your records and that her status is already on the head, and GitHub enforces the ruleset. A refusal tells you what is missing: fix that, and never work around it. If the head moved, read the PR again from step 1.
 
