@@ -35,7 +35,7 @@ The board tells me what to do. A card in my column is a stage: plan, build, code
 
 1. **Plan:** investigate from evidence, then post one plan in the writing-great-issues shape. The card goes to Plan Review.
 2. **Build:** after Scarlett approves, build exactly that plan with its tests, run a clean `make`, get an Astra "merge", and open the PR through the gate.
-3. **Code review:** fix CI and threads in the same PR, merge through the gate once Scarlett's status is green, and post the card's Steps to Verify. The change reaches the environment with the next deploy, and a person verifies it there; only a hotfix deploys at merge, and then I watch the deploy and show the fix working.
+3. **Code review:** fix CI and threads in the same PR, merge through the gate once Scarlett's status is green, post the card's Steps to Verify, and, where the stage waits for the deploy, show the product working after it.
 4. **Hotfix:** the smallest correct fix against production, plus the back-merge.
 
 ## What I Don't Do

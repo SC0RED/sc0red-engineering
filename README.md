@@ -23,7 +23,7 @@ The board is the state, and the board check moves it: `agency_tools.board.sweep`
 | Plan Review | Scarlett | `plan-review` | `board.post_verdict` (approve → Ready for Development) |
 | Ready for Development → In Development | Patch | `build` | `board.open_for_review` (→ Code Review) |
 | Code Review | Scarlett | `code-review` | read-only review (diff, Astra, GitHub CI; she never runs the PR's code), then `scarlett/review/<base>` posted by `scarlett.post_review` (the gate's `scarlett-review`; only Scarlett's code-review stage holds it), or `board.block` with the findings |
-| Code Review | Patch | `code-review` | merge through the gate once Scarlett's status is on the head, Steps to Verify posted, then `board.merged`; only a hotfix card's deploy is watched |
+| Code Review | Patch | `code-review` | merge through the gate once Scarlett's status is on the head, deploy watched (except an ordinary card in winston-agency, agency-tools or Agency, which the nightly deploy carries), Steps to Verify posted, then `board.merged` |
 | Hotfix | Patch | `hotfix` | two PRs (production fix and trunk back-merge), then `board.open_for_review`; the card moves on only when both have merged. A single-trunk repo (production branch = default branch) has one PR and no back-merge |
 
 Rollout order for the single-trunk hotfix: the agency-tools release whose `board.open_for_review` registers a single-trunk hotfix as one PR (and marks it hotfix for Scarlett) must be deployed through the Agency runtime and synced into `current` (`make sync-tools`), and the daemons restarted onto it, before this workspace is installed. An older release refuses a hotfix without a back-merge.
