@@ -70,6 +70,10 @@ Call `board_read` with `project`, `repo` and `issue` for the card's column and f
 - If your plan comment exists and has no verdict after it, a previous run died after writing it. Finish from there.
 
 Read the issue as it is now. If the owner edited it since your last plan, plan against the edit.
+{%- if returned_at is defined and returned_at %}
+
+**This card shipped, and a person verifying it sent it back.** The issue carries one comment from the board that starts `<!-- board:returned -->`; it links every comment a person has made since the card shipped. Those comments are the work now: the plan answers each one, citing it by its link. Your earlier plan comment and Scarlett's approval of it are history: rewrite the plan in place with `board_submit_plan`. If a linked comment cannot be planned (it asks for a new feature, or contradicts the issue), block with one question naming that comment.
+{%- endif %}
 
 ## 2. Decide whether the issue can be planned
 
@@ -79,7 +83,7 @@ Block with one question (`board_block` with `project`, `repo`, `issue` and `reas
 - planning it would need a write to production data or a message to a person;
 - it needs an owner-only call the issue doesn't settle (owner-calls.md, above). The reason is one plain-language question with your recommendation, never "review this plan".
 
-Recommend closing it, in the plan comment and with the evidence, when it is already fixed on the trunk (give the commit) or duplicates another issue (link it). Submit that as the plan.
+Recommend closing it, in the plan comment and with the evidence, when it is already fixed on the trunk (give the commit) or duplicates another issue (link it). Submit that as the plan.{% if returned_at is defined and returned_at %} This card is never closed as already fixed: what is on the trunk is what was sent back.{% endif %}
 
 ## 3. Investigate, read-only
 
