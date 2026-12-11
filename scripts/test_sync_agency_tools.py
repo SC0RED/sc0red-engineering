@@ -172,12 +172,12 @@ class SyncTest(unittest.TestCase):
         return f"{self.ag[letter][:12]}-{at_sha[:12]}"
 
     def artifact(self, run_id, at_sha, agency_sha=None, contract="v1", tamper=False, info=None,
-                 summed=("build.info", "contracts.tar")):
+                 summed=("build.info", "contracts.tar"), wa_sha="b" * 40):
         agency_sha = agency_sha or self.ag["a"]
         d = os.path.join(self.tmp, f"artifact-{run_id}")
         os.makedirs(d)
         with open(os.path.join(d, "build.info"), "w") as f:
-            f.write(info if info is not None else f"sha={agency_sha}\nref=development\nwa_sha={'b' * 40}\nat_sha={at_sha}\n")
+            f.write(info if info is not None else f"sha={agency_sha}\nref=development\nwa_sha={wa_sha}\nat_sha={at_sha}\n")
         with tarfile.open(os.path.join(d, "contracts.tar"), "w") as tar:
             data = contract.encode()
             member = tarfile.TarInfo("contracts/claims-v1/claims.json")
@@ -204,6 +204,9 @@ class SyncTest(unittest.TestCase):
         done = self.sync(run_id, **extra)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         return done
+
+    def deployed(self):
+        return read(os.path.join(self.runtime, "state", "deployed"))
 
     def current(self):
         link = os.path.join(self.runtime, "current")
@@ -245,6 +248,8 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(read(contracts), "v1")
         self.assertTrue(os.access(os.path.join(self.runtime, "current", "agency-tools", ".venv", "bin", "python"), os.X_OK))
         self.assertIn(f"at_sha={self.sha1}", read(os.path.join(self.releases, name, ".complete")))
+        self.assertEqual(self.deployed(),
+                         f"run=101\nsha={self.ag['a']}\nwa_sha={'b' * 40}\nat_sha={self.sha1}\n")
         # Built off to the side, then renamed in: nothing left behind.
         self.assertTrue(all("/releases/.build." in d for d in self.uv_dirs()), self.uv_dirs())
         self.assertEqual(self.listing(), [name])
@@ -326,6 +331,19 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.current(), "releases/" + self.name(self.sha1, "a"))
         self.assertEqual(read(os.path.join(self.runtime, "state", "run-id")).strip(), "102")
         self.assertEqual(len(self.uv_dirs()), 1)
+
+    def test_a_run_that_changes_only_winston_agency_records_its_commit(self):
+        # Same Agency and agency-tools, so the same release, left untouched:
+        # the deployed record is what says the box moved.
+        self.artifact(101, self.sha1)
+        self.synced(101)
+        marker = os.path.join(self.releases, self.name(self.sha1, "a"), ".complete")
+        before = read(marker)
+        self.artifact(102, self.sha1, wa_sha="c" * 40)
+        self.synced(102)
+        self.assertEqual(self.deployed(),
+                         f"run=102\nsha={self.ag['a']}\nwa_sha={'c' * 40}\nat_sha={self.sha1}\n")
+        self.assertEqual(read(marker), before)
 
     def test_a_complete_release_is_reused_never_rebuilt(self):
         # Back to a matched set already on disk: no uv, no checkout, same files.
@@ -490,6 +508,10 @@ class SyncTest(unittest.TestCase):
 
     def test_a_build_info_without_a_tools_sha_is_refused(self):
         self.refused({"at_sha": "main"}, "has no agency-tools sha")
+
+    def test_a_build_info_without_a_winston_agency_sha_is_refused(self):
+        self.refused({"at_sha": self.sha2, "wa_sha": "main"}, "has no winston-agency sha")
+        self.assertIn("run=101\n", self.deployed())
 
     def test_an_unknown_tools_sha_is_refused(self):
         self.refused({"at_sha": "e" * 40}, "cannot fetch agency-tools")

@@ -1,7 +1,7 @@
 ## Intent
 
-**Purpose:** Carry this card's PRs from Code Review to merged and deployed: fix CI failures and review threads in the same PR, merge through the gate once GitHub shows Scarlett's status green on the head, and show the product working on development. A hotfix card has two PRs, the production fix and the trunk back-merge, and both merge before the card moves.
-**Success:** Every PR of the card is merged through the gate with required checks green, the branch up to date and threads resolved, the deploy has finished, the change is shown working (not just a healthy deploy), the final Steps to Verify are a comment on the issue, `board_merged` has moved the card, and the worktree and build directories are removed. Or the card goes to Blocked with the reason and the log tail.
+**Purpose:** Carry this card's PRs from Code Review to merged: fix CI failures and review threads in the same PR, and merge through the gate once GitHub shows Scarlett's status green on the head. The stage ends at the merge: the change reaches the environment with the next deploy, and a person verifies it there from the card's Steps to Verify. Only a hotfix card deploys at merge, and for it the stage also watches that deploy and shows the fix working. A hotfix card has two PRs, the production fix and the trunk back-merge, and both merge before the card moves.
+**Success:** Every PR of the card is merged through the gate with required checks green, the branch up to date and threads resolved, the final Steps to Verify are a comment on the issue, `board_merged` has moved the card, and the worktree and build directories are removed. On a hotfix card, also: its deploy has finished and the fix is shown working (not just a healthy deploy). Or the card goes to Blocked with the reason and the log tail.
 
 ---
 
@@ -64,15 +64,17 @@ Then run `gh pr merge <pr> --repo {{ repo | default("") }} --match-head-commit <
 
 On a two-PR hotfix pair, if the companion PR is not merged yet, stop here; that is the end of this run.
 
-## 4. Deploy and show it working
+## 4. A hotfix card: watch the deploy and show the fix working
 
-Watch the deploy workflow the merge started until it completes (`gh run watch`). If it fails, call `board_block` with the failing step and the log tail.
+A merge is not a deploy, and this stage does not wait for one. A merged change reaches the environment with the repo's next deploy (SC0RED/winston-agency, SC0RED/agency-tools and SC0RED/Agency share one deploy each night, which carries everything merged since the last), and a person verifies it there from the card's Steps to Verify. For a card that is not a hotfix, go to step 5: never wait for a deploy, and never block a card because none came.
+
+A hotfix card (its hotfix pair above is not empty) deploys at merge: in those three repos, a merged PR whose head branch starts with `hotfix/` is what starts the deploy. The rest of this step is for a hotfix card only.
+
+Watch the deploy the merge started until it completes (`gh run watch`), for each PR of the card whose merge deploys. In SC0RED/Agency nothing deploys from `production`, so the card's one deploy is the back-merge's, and it is the "Deploy Agency runtime" run that follows the merge (`gh run list --repo SC0RED/Agency --workflow deploy-runtime.yml`); a short run that only starts that one is not the deploy. If a deploy fails, call `board_block` with the failing step and the log tail.
 
 In SC0RED/winston-agency and SC0RED/agency-tools the workflow the merge starts is only a hand-off: it finishes in seconds by sending `deploy-matched` to SC0RED/Agency, and the deploy itself is that repo's "Deploy Agency runtime" run, which takes about 50 minutes and which this run's token cannot read. A green hand-off is not a finished deploy. Wait for the change itself to arrive where it runs, checking every few minutes, for up to 90 minutes from the hand-off. For SC0RED/winston-agency, arrival is the box's deployed record: `ssh winston 'cat ~/agency-workspaces/winston/.deployed-sha'` prints the winston-agency commit the box runs, and the change has arrived once that is the merge commit or a later one on that repo's `main`. For SC0RED/agency-tools, arrival is this Mac's installed release: the `at_sha=` line of `/Volumes/SSD/agency-runtime/current/.complete` is the agency-tools commit, compared the same way against agency-tools' `main`. Do not compare a file by piping it to the box (`cmp ... /dev/stdin`): the box refuses `/dev/stdin` over ssh, so that check never succeeds. Block only after that, saying what you checked and when; a deploy still inside that window is not a failure.
 
-Then show the change working on development, not just a green deploy: exercise the behavior the acceptance criteria describe and record what you saw in one comment on the merged PR (`gh pr comment <pr> --repo {{ repo | default("") }}`; on a rerun, edit it with `--edit-last` rather than posting a second). For the NeuroBloom app, use the simulator and shut it down afterwards.
-
-On a hotfix card, watch its deploys (on a two-PR pair, both the production fix's and the back-merge's; on a single trunk, the one fix's), and show the defect fixed in production too, by reading only: the logs and the behavior the issue reported, with no write to production data.
+Then show the defect fixed where the fix now runs, not just a green deploy, by reading only: the logs and the behavior the issue reported, with no write to production data. Record what you saw in one comment on the merged PR (`gh pr comment <pr> --repo {{ repo | default("") }}`; on a rerun, edit it with `--edit-last` rather than posting a second). For the NeuroBloom app, use the simulator and shut it down afterwards.
 
 ## 5. Finish
 
