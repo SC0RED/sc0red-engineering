@@ -44,9 +44,10 @@ appears in product copy.
 
 If the work needs one of these calls and the issue doesn't already settle it,
 whoever reaches it (Patch while planning, Scarlett while reviewing) blocks the
-card with `board_block`. The reason is **one plain-language question with a
-recommendation**, such as "Should a late cancel bill the full fee? I recommend
-yes, matching the no-show rule." It is never "review this plan". When an
+card with `board_block`, waiting on the owner. The reason is **one plain-language
+question**, such as "Should a late cancel bill the full fee?", with the
+recommendation ("Yes, matching the no-show rule") and what happens on each
+answer beside it. It is never "review this plan". When an
 owner ruling or the issue already answers the question, follow that answer and
 don't ask again.
 
