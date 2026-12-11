@@ -12,8 +12,9 @@
 #   taken over.
 #
 # That run's agency-binary artifact carries build.info (sha: the Agency commit
-# the box runs; at_sha: the agency-tools commit it installed) and contracts.tar
-# (the runtime's contracts agency-tools reads). Its binary is the box's Linux
+# the box runs; at_sha: the agency-tools commit it installed; wa_sha: the
+# winston-agency commit it deployed) and contracts.tar (the runtime's
+# contracts agency-tools reads). Its binary is the box's Linux
 # build, so Agency is built here, for this Mac, from that same commit. A run
 # that failed is never picked, so a deploy the box restored is never
 # installed here.
@@ -31,6 +32,7 @@
 #   releases/<...>/.complete   written last; a release with it is never changed
 #   current -> releases/<...>  swapped atomically once the release is verified
 #   state/                     run id installed, previous release,
+#                              deployed: the installed run's three commits,
 #                              in-use/<name>: when each release was last in use,
 #                              and provisioned: the migration manifest of the
 #                              team database's last finished provisioning
@@ -45,6 +47,13 @@
 # resolves it once, at spawn, to the real release path. So every sync ends by
 # running scripts/restart_stale_daemons.sh, which restarts each daemon on an
 # older release once it has no run in flight.
+#
+# state/deployed is what the box runs, as `key=value` lines: run (the deploy
+# run's id), sha (Agency), wa_sha (winston-agency) and at_sha (agency-tools),
+# all from that one run's build.info. The board reads it to tell which merged
+# changes are deployed. It is not in the release, because a deploy that changes
+# only winston-agency installs the same release again: the record is rewritten
+# for every newly installed run, and the release is not.
 #
 # Migrations: a daemon verifies its database at boot and never migrates it.
 # Before swapping in a release whose migration manifest (its agency's
@@ -189,8 +198,10 @@ done
 info() { sed -n "s/^$1=//p" "$artifact/build.info" | head -1; }
 at_sha=$(info at_sha)
 agency_sha=$(info sha)
+wa_sha=$(info wa_sha)
 [[ "$at_sha" =~ ^[0-9a-f]{40}$ ]] || die "run $run_id's build.info has no agency-tools sha (at_sha=$at_sha)"
 [[ "$agency_sha" =~ ^[0-9a-f]{40}$ ]] || die "run $run_id's build.info has no Agency sha (sha=$agency_sha)"
+[[ "$wa_sha" =~ ^[0-9a-f]{40}$ ]] || die "run $run_id's build.info has no winston-agency sha (wa_sha=$wa_sha)"
 
 name="${agency_sha:0:12}-${at_sha:0:12}"
 release="$releases/$name"
@@ -327,6 +338,10 @@ if [ "$current_rel" != "releases/$name" ]; then
 else
   log "run $run_id is release $name, already current"
 fi
+# The run's three commits, then its id: a sync that dies between the two finds
+# the run not yet installed and writes both again.
+printf 'run=%s\nsha=%s\nwa_sha=%s\nat_sha=%s\n' "$run_id" "$agency_sha" "$wa_sha" "$at_sha" > "$RUNTIME/state/deployed.new"
+mv "$RUNTIME/state/deployed.new" "$RUNTIME/state/deployed"
 echo "$run_id" > "$RUNTIME/state/run-id"
 
 # Delete a release only when it is neither current nor previous, and neither

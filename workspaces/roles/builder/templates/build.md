@@ -61,7 +61,7 @@ Work in `/Volumes/SSD/Code/Github/sc0red/patch-runs/<repo-name>-{{ issue | defau
 
 Build what the plan says, with its tests (constitution §8). Handle each of Scarlett's build notes in this build: fold it in, or, when it falls outside the card's scope, file it as a follow-up issue. The PR body says what you did with each note. Don't make nearby cleanups. Instead, file each as a follow-up issue with `gh issue create` in the same repo, and mention it in the PR body.
 
-If the build changes what the person verifying would do or see, give the corrected step in the PR's Decisions log: the plan's **Steps to Verify** are posted from it after the deploy.
+If the build changes what the person verifying would do or see, give the corrected step in the PR's Decisions log: the plan's **Steps to Verify** are posted from it by the code-review stage.
 
 If the plan turns out to be wrong mid-build, stop, and don't improvise. Call `board_block` with what you found and what the plan would need to say instead.
 
