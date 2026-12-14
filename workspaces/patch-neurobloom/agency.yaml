@@ -162,7 +162,7 @@ routing:
         condition:
           in:
             field: route_id
-            values: [internal/plan, internal/build, internal/code-review, internal/hotfix]
+            values: [internal/plan, internal/build, internal/code-review, internal/hotfix, internal/triage-neurobloom]
         messageTemplate: templates/board-check.md
         deliverable: action
         identity:
@@ -201,8 +201,9 @@ routing:
         messageTemplate: templates/plan.md
         deliverable: action
         risk: low
-        # Plans run on Fable; every other stage on the runner's model above. A
-        # wrong plan wastes the build behind it, and plan runs are short, so
+        # Plans run on Fable; the other stages on the runner's model above
+        # (triage names its own). A wrong plan wastes the build behind it,
+        # and plan runs are short, so
         # the stronger model is spent where judgment pays (owner, 12/07: a
         # trial, measured by Scarlett's first-round plan approvals).
         model: claude-fable-5-2
@@ -302,6 +303,46 @@ routing:
         tools:
           - module.python: agency_tools.board.read
           - module.python: agency_tools.board.open_for_review
+          - module.python: agency_tools.board.block
+
+      # New → Triage on NeuroBloom's board, OFF until boards.json names the
+      # stage: the sweep dispatches only the stages a board's boards.json
+      # lists, and NeuroBloom's lists no Triage, so its New cards stay where
+      # they are and this rule never runs. Turning it on is one line there
+      # (README, "Each board rates with its own guide"); when is the owner's
+      # call, since every card rated into Backlog becomes eligible for the
+      # pull. The rule and template cite NeuroBloom's own guide,
+      # engineering-standards' business-value-neurobloom.md (its co-founder's
+      # score and tiers, mapped to levels). Propose the card's Business
+      # Value and Velocity, write the reason into the issue, and leave it in
+      # Backlog. Triage never proposes Critical: a person sets it on the
+      # board (board.rate_value refuses it otherwise). Short and cheap on
+      # purpose: Sonnet at low effort, a small turn budget and a 10-minute
+      # timeout, read-only GitHub access (the same reads map as every stage
+      # here).
+      - name: triage-neurobloom
+        condition:
+          equals: { field: taskType, value: triage-neurobloom }
+        messageTemplate: templates/triage-neurobloom.md
+        deliverable: action
+        risk: low
+        model: claude-sonnet-5-5
+        effort: low
+        maxTurns: 15
+        runTimeoutSecs: 600
+        githubRunToken:
+          appIdSecret: BOARD_GITHUB_APP_ID
+          appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
+          permissions: contents:read,issues:read,metadata:read
+          reads: *spec_reads
+        singleFlightKey: '{{ repo }}#{{ issue }}'
+        singleFlightTtlSecs: 2400
+        singleFlightFailClosed: true
+        identity:
+          soul: false
+        tools:
+          - module.python: agency_tools.board.read
+          - module.python: agency_tools.board.rate_value
           - module.python: agency_tools.board.block
 
       # Not a stage. A stage run of the reviewer's ended (her

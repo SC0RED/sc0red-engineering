@@ -243,18 +243,28 @@ Over 20–30 completed tickets, each actor has enough data for honest calibratio
 
 # Business Value
 
-Business Value is perceived client desirability and value. Product owns this score — engineers don't set it.
+Business Value is perceived client desirability and value. Product owns this score — engineers don't set it, with one exception: Critical (below).
 
-Each project has its own Business Value guide. Winston's, with the owner rulings behind each level and the `## Business value` section triage writes into every new issue, is [`business-value-winston.md`](business-value-winston.md).
+Each project has its own Business Value guide. Winston's, with the owner rulings behind each level and the `## Business value` section triage writes into every new issue, is [`business-value-winston.md`](business-value-winston.md). NeuroBloom's, built from its co-founder's priority tiers, is [`business-value-neurobloom.md`](business-value-neurobloom.md).
 
 |               | Description                                                                                                                                       | Examples                                                                                                                                                       |
 | :------------ | :------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Critical**  | Jumps the queue now: a customer asked for it, a system is down, or the owner says so. Set by a person, never proposed at triage. Goes first whatever its Velocity. | A production outage. A fix a customer is waiting on. Work the owner names as first.                                                                            |
 | **High**      | "Must have" features — required for the product to be considered functional by clients. Must ship regardless of Velocity.                  | Foundational features like the ability to generate Insights. Security work that blocks customer trust. Technical stories that block must-have features.        |
 | **Medium**    | "Should have" features — important for serving clients, but the product is functional without them.                                               | Features that meet customer expectations, like returning Insights in a preferred file format.                                                                  |
 | **Low**       | "Could have" features — not essential, not time-sensitive, but would improve user satisfaction.                                                   | Enhancements users don't expect, like showing detailed errors about why a batch job failed.                                                                     |
 | **None**      | Not tied to business value — purely technical work. May still be prioritized when its Velocity is strong.                                       | Internal tooling, refactors of test infrastructure, observability work.                                                                                        |
 
 Business Value is a snapshot in time. Groom it regularly — what was hot last quarter may not matter today.
+
+## Critical
+
+Critical is the level for work that cannot wait its turn (owner, 2026-12-14: "we need a new one, though - critical - which we use for when we need something to jump the queue because a customer asked for it, systems are down, or whatever").
+
+- **A person sets it, and it is the one exception to Product alone setting Business Value.** Product sets it (the owner; on NeuroBloom's board, the owner or its co-founder), and the engineering lead may set it for an outage or a customer's ask and tells the owner after. Triage never proposes it, and a card that arrives already Critical stays Critical.
+- **It goes first in every stage.** A Critical card is taken ahead of every other card, including cards sent back from verification and new cards waiting for triage; among several Critical cards, the oldest issue goes first. A run already in flight is not interrupted for it.
+- **It skips nothing.** A Critical card is still planned, its plan reviewed, and its code reviewed; a High Risk one is still broken down. Skipping the queue's stages is what Hotfix is for.
+- **It needs no Velocity to rank.** Critical sits above the grid below, whatever its Velocity.
 
 ---
 
@@ -282,7 +292,9 @@ Combining Business Value with Velocity gives an ordering for what to work on nex
 | **Low**    |        8        |       5       |    3    |    2     |
 | **None**   |        5        |       3       |    2    |    1     |
 
-Go after the highest-priority tier first (P-21), then the next (P-13), and so on. Within a tier, use SP (from Risk × Intensity) and dependency graph analysis to break ties.
+A **Critical** card is not on the grid: its Priority is 34, the next step of the ladder above 21, with or without a Velocity.
+
+Go after Critical cards first (P-34), then the highest-priority tier of the grid (P-21), then the next (P-13), and so on. Within a tier of the grid, use SP (from Risk × Intensity) and dependency graph analysis to break ties. Among Critical cards those tie-breakers do not apply: the oldest issue goes first.
 
 ---
 
@@ -291,7 +303,7 @@ Go after the highest-priority tier first (P-21), then the next (P-13), and so on
 - **Product** sets **Business Value** — interprets customer inputs, user research, market analysis.
 - **Engineers** (or Patch) set **Intensity**, **Risk**, **Velocity** — these are properties of the work as observed by whoever will do it.
 
-Engineers don't set Business Value. Product doesn't set Velocity. The cross-check happens at the grooming sessions.
+Engineers don't set Business Value, except that the engineering lead may set Critical. Product doesn't set Velocity. The cross-check happens at the grooming sessions.
 
 ---
 
