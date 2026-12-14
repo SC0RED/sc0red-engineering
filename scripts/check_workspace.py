@@ -34,7 +34,8 @@ Neither knows what this design promises, so this checks that:
   stops in preRun and grants no tools;
 - every swept stage's stall_minutes outlasts its rule's runTimeoutSecs plus
   queue wait, so the sweep never counts a live run as stalled;
-- the runner per role (builder claude-cli, reviewer codex);
+- the runner per role (builder claude-cli, reviewer codex), its model named, so
+  no agent runs on its CLI's default;
 - MAX_CONCURRENT_RUNS in each agent.env equals the agent's run slots summed
   over its team's swept boards (the sweep counts slots per board);
 - every stage rule declares githubRunToken, so each run gets a token minted
@@ -385,6 +386,9 @@ def check_agent(agent, role, ws, boards, cited, findings):
     runner = (config.get("runner") or {}).get("type")
     if runner != RUNNER[role]:
         findings.append(f"{agent}: runner.type is {runner!r}, expected {RUNNER[role]!r}")
+    model = (config.get("runner") or {}).get("model")
+    if not (isinstance(model, str) and model.strip()):
+        findings.append(f"{agent}: runner.model must name the model, got {model!r}")
     if not config.get("requireIntent"):
         findings.append(f"{agent}: requireIntent must be true")
     if config.get("systemDocRoots") != [".."]:
@@ -1010,6 +1014,7 @@ def self_test(repo_root):
         ("wrong cadence", builder, lambda c: c["routing"]["schedule"]["rules"][0].__setitem__(
             "cron", "*/30 * * * *"), "cron is"),
         ("wrong runner", reviewer, lambda c: c["runner"].__setitem__("type", "claude-cli"), "runner.type"),
+        ("no runner model", reviewer, lambda c: c["runner"].pop("model"), "runner.model must name the model"),
         ("stage outside internal", builder, lambda c: c["routing"].__setitem__(
             "github", {"rules": [copy.deepcopy(internal(c, "build"))]}), "belong in routing.internal"),
         ("missing stage", reviewer, lambda c: c["routing"]["internal"]["rules"].pop(), "has no rule for stage"),

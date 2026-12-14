@@ -41,8 +41,13 @@ systemDocRoots:
 
 requireIntent: true
 
+# The model is named here, so her plan reviews and code reviews never run on
+# whatever the Codex CLI defaults to. The Astra review she starts
+# (scarlett.astra_review) runs on the model the gate's codex-config.toml
+# names (engineering-standards gate/); keep the two the same.
 runner:
   type: codex
+  model: gpt-6.3-astra
 
 # Agency sends each job.run_completed event this daemon records (every run's
 # end, whatever its status) back to the daemon's own listener on loopback,
