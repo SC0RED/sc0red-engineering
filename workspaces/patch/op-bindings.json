@@ -4,5 +4,7 @@
   "AGENCY_RUN_CLAIM_KEY": "op://Engineering/Agency team daemons/run_claim_key",
   "AGENCY_EVENTS_DATABASE_URL": "op://Engineering/Agency team daemons/writer_database_url",
   "BOARD_GITHUB_APP_ID": "op://Engineering/5dmazffzr2wuz65kpxo4yq3czm/app_id",
-  "BOARD_GITHUB_APP_PRIVATE_KEY": "op://Engineering/5dmazffzr2wuz65kpxo4yq3czm/rsa_key"
+  "BOARD_GITHUB_APP_PRIVATE_KEY": "op://Engineering/5dmazffzr2wuz65kpxo4yq3czm/rsa_key",
+  "BOARD_BUILDER_APP_ID": "op://Engineering/5dmazffzr2wuz65kpxo4yq3czm/app_id",
+  "BOARD_REVIEWER_APP_ID": "op://Engineering/5ah4stkvogsc2e2qjuc5e4cdfm/app_id"
 }

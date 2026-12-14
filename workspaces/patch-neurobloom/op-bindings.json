@@ -6,5 +6,7 @@
   "BOARD_GITHUB_APP_ID": "op://Engineering/5dmazffzr2wuz65kpxo4yq3czm/app_id",
   "BOARD_GITHUB_APP_PRIVATE_KEY": "op://Engineering/5dmazffzr2wuz65kpxo4yq3czm/rsa_key",
   "CLAUDE_NB_PRIMARY": "op://Engineering/iuvs53decuw3odyjvlq6vhv734/Token",
-  "CLAUDE_NB_BACKUP": "op://Engineering/iy3me6tipd5h2hn66hw2ndkpfy/Token"
+  "CLAUDE_NB_BACKUP": "op://Engineering/iy3me6tipd5h2hn66hw2ndkpfy/Token",
+  "BOARD_BUILDER_APP_ID": "op://Engineering/5dmazffzr2wuz65kpxo4yq3czm/app_id",
+  "BOARD_REVIEWER_APP_ID": "op://Engineering/5ah4stkvogsc2e2qjuc5e4cdfm/app_id"
 }
