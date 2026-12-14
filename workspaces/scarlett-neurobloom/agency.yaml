@@ -62,6 +62,7 @@ providers:
 
 routing:
   run-end:
+    envSecrets: [BOARD_BUILDER_APP_ID, BOARD_REVIEWER_APP_ID]
     rules:
       # A stage run of hers ended: ask patch-neurobloom for a board check, so
       # the card she just finished, and her next one, move now. The sweep is
@@ -97,6 +98,7 @@ routing:
         tools: []
 
   internal:
+    envSecrets: [BOARD_BUILDER_APP_ID, BOARD_REVIEWER_APP_ID]
     rules:
       # Plan Review. One verdict on Patch's plan. approve moves the card to
       # Ready for Development for Patch; changes_requested sends it back to

@@ -488,6 +488,7 @@ def check_agent(agent, role, ws, boards, cited, findings):
             findings.append(f"{agent}: agent.env {key} is {env.get(key)!r}, expected {daemon_url(env)!r} "
                             f"(its PORT on loopback)")
     check_review_poster(agent, role, ws, findings)
+    check_board_apps(agent, ws, config, findings)
     return stages
 
 
@@ -591,6 +592,28 @@ def check_review_poster(agent, role, ws, findings):
                     if name in text:
                         findings.append(
                             f"{agent}: {os.path.relpath(path, os.path.dirname(ws[0]))} names {name}; {reason}")
+
+
+#: The settings that name the Apps whose plan and verdict comments count
+#: (agency-tools board._no_build). A board tool reads them from its
+#: environment, which holds only what its routing group declares.
+BOARD_APP_SETTINGS = ("BOARD_BUILDER_APP_ID", "BOARD_REVIEWER_APP_ID")
+BINDINGS_FILE = "op-bindings.json"
+
+
+def check_board_apps(agent, ws, config, findings):
+    """Every routing group hands its tools both App settings, and the agent
+    binds both: unset, a plan review is refused and no plan builds nothing."""
+    for group, routes in (config.get("routing") or {}).items():
+        missing = [name for name in BOARD_APP_SETTINGS if name not in (routes.get("envSecrets") or [])]
+        if missing:
+            findings.append(f"{agent}: routing.{group}.envSecrets lacks {', '.join(missing)}; "
+                            f"the board tools read them from the environment")
+    path = workspace_file(ws, BINDINGS_FILE)
+    bound = json.load(open(path, encoding="utf-8")) if path else {}
+    unbound = [name for name in BOARD_APP_SETTINGS if not bound.get(name)]
+    if unbound:
+        findings.append(f"{agent}: {BINDINGS_FILE} does not bind {', '.join(unbound)}")
 
 
 def board_config(root, builder):
@@ -964,6 +987,10 @@ def self_test(repo_root):
 
     cases = [
         ("missing timeout", builder, lambda c: internal(c, "build").pop("runTimeoutSecs"), "runTimeoutSecs"),
+        ("board apps undeclared", reviewer, lambda c: c["routing"]["internal"].pop("envSecrets"),
+         "routing.internal.envSecrets lacks BOARD_BUILDER_APP_ID"),
+        ("one board app undeclared", builder, lambda c: c["routing"][RUN_END].__setitem__(
+            "envSecrets", ["BOARD_BUILDER_APP_ID"]), "envSecrets lacks BOARD_REVIEWER_APP_ID"),
         ("no single flight", builder, lambda c: internal(c, "hotfix").pop("singleFlightKey"),
          "singleFlightKey must be"),
         ("single flight per repo", reviewer, lambda c: internal(c, "code-review").__setitem__(

@@ -89,6 +89,7 @@ providers:
 
 routing:
   schedule:
+    envSecrets: [BOARD_BUILDER_APP_ID, BOARD_REVIEWER_APP_ID]
     rules:
       # The board check's safety net. A stage run's end starts a pass at once
       # (routing.run-end below); this one covers what no run's end does: a
@@ -149,6 +150,7 @@ routing:
         tools: []
 
   run-end:
+    envSecrets: [BOARD_BUILDER_APP_ID, BOARD_REVIEWER_APP_ID]
     rules:
       # A stage run of Patch's ended: start a board check, so the card's next
       # stage, or the next card, is dispatched now. route_id names the rule
@@ -189,6 +191,7 @@ routing:
         tools: []
 
   internal:
+    envSecrets: [BOARD_BUILDER_APP_ID, BOARD_REVIEWER_APP_ID]
     rules:
       # Plan → Planning. Investigate read-only, write the one plan comment,
       # or propose a split, or block with one question. Ends in Plan Review.
