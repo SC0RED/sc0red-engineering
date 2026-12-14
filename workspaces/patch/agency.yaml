@@ -309,9 +309,10 @@ routing:
       # Propose the card's Business Value, write the reason into the issue,
       # and leave it in Backlog. Short and cheap on purpose: Sonnet at
       # low effort, a small turn budget and a 10-minute timeout, read-only
-      # GitHub access. The sweep dispatches Triage after every other stage,
-      # so with one Patch slot per board a plan or build waits behind at most
-      # one triage run.
+      # GitHub access. The sweep dispatches Triage ahead of every other
+      # stage, behind only a card sent back from verification: a run takes
+      # under a minute, and the order of every plan and build is computed
+      # from the ratings.
       - name: triage-winston
         condition:
           equals: { field: taskType, value: triage-winston }
