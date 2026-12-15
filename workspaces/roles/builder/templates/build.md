@@ -65,7 +65,7 @@ Build what the plan says, with its tests (constitution §8). Handle each of Scar
 
 If the build changes what the person verifying would do or see, give the corrected step in the PR's Decisions log: the plan's **Steps to Verify** are posted from it by the code-review stage.
 
-If the plan turns out to be wrong mid-build, stop, and don't improvise. Call `board_block` for the lead: `reason` says in one sentence what is wrong with the plan, and `detail` what you found and what the plan would need to say instead.
+If the plan turns out to be wrong mid-build, stop, and don't improvise. Call `board_block` for the lead: `reason` says in one sentence what is wrong with the plan, and `detail` what you found and what the plan would need to say instead. A prerequisite the plan names that has not merged, with no "blocked by" link on the card, is such a fault in the plan: `board_block` for the lead, never a question for the owner.
 
 ## 4. Verify
 
