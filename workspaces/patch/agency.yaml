@@ -304,13 +304,15 @@ routing:
       # "the guides will be different for each project"): the board's Triage
       # stage in boards.json names its own task_type, whose rule and template
       # cite that board's guide, here engineering-standards'
-      # business-value-winston.md. A board with no Triage stage (NeuroBloom,
-      # until its guide is in) leaves its New cards where they are.
+      # business-value-winston.md. A board with no Triage stage leaves its
+      # New cards where they are.
       # Propose the card's Business Value, write the reason into the issue,
       # and leave it in Backlog. Short and cheap on purpose: Sonnet at
       # low effort, a small turn budget and a 10-minute timeout, read-only
-      # GitHub access. The sweep dispatches Triage ahead of every other
-      # stage, behind only a card sent back from verification: a run takes
+      # GitHub access. Triage never proposes Critical: a person sets it on
+      # the board (board.rate_value refuses it otherwise). The sweep
+      # dispatches Triage ahead of every other stage, behind only a Critical
+      # card and a card sent back from verification: a run takes
       # under a minute, and the order of every plan and build is computed
       # from the ratings.
       - name: triage-winston

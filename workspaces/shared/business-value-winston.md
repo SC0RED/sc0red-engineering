@@ -1,6 +1,6 @@
 # Business Value for Winston issues
 
-This guide turns the Business Value levels in [`estimation.md`](estimation.md#business-value) into rules for Winston's board (SC0RED project 1). Each project has its own guide; NeuroBloom's is its co-founder's. Each criterion names its source: an owner statement with its date, the board triage of 2026-11-27 that applied those statements to Winston's backlog, or the level definitions in `estimation.md`. The level definitions themselves (High, Medium, Low, None) and how Business Value combines with Velocity into a priority live in `estimation.md`, and this guide uses them as written there.
+This guide turns the Business Value levels in [`estimation.md`](estimation.md#business-value) into rules for Winston's board (SC0RED project 1). Each project has its own guide; NeuroBloom's is [`business-value-neurobloom.md`](business-value-neurobloom.md), built from its co-founder's priorities. Each criterion names its source: an owner statement with its date, the board triage of 2026-11-27 that applied those statements to Winston's backlog, or the level definitions in `estimation.md`. The level definitions themselves (Critical, High, Medium, Low, None) and how Business Value combines with Velocity into a priority live in `estimation.md`, and this guide uses them as written there.
 
 ## Who rates, and who decides
 
@@ -11,6 +11,15 @@ When an issue arrives on a board, the agent that triages it proposes a level and
 - A card whose Business Value field already holds a level keeps it. The triage agent writes its section for that level and never changes the field.
 - The triage tool refuses a level that differs from the one on the board.
 - A `## Business value` section that a person wrote into the issue stays as written.
+
+### Critical is set by a person
+
+Critical is the level above High, for work that jumps the queue. The owner, 2026-12-14: "we need a new one, though - critical - which we use for when we need something to jump the queue because a customer asked for it, systems are down, or whatever."
+
+- Critical is the one exception to Product alone setting Business Value: the owner sets it, and the engineering lead may set it for an outage or a customer's ask and tells the owner after. Every other level is the owner's alone to set, as above.
+- Triage never proposes it, however urgent the issue's own text says it is: the highest level triage proposes is High.
+- A card that reaches triage already Critical stays Critical. The triage agent writes its section for Critical, says who is affected and what the wait costs, and names the 2026-12-14 statement as its source.
+- A Critical card goes first in every stage and skips none of them (`estimation.md`, "Critical").
 
 ## The section every issue gets
 
@@ -88,7 +97,7 @@ Velocity still counts for None and Low work: a tooling fix that unblocks every r
 
 ## Tie-breakers
 
-These rules choose a level for one Winston issue that fits two. They rate the issue only. The order of work across issues stays with the priority grid in `estimation.md` (Business Value × Velocity), whose ties Story Points and dependencies break.
+These rules choose a level for one Winston issue that fits two. They rate the issue only. The order of work across issues stays with the priority grid in `estimation.md` (Business Value × Velocity), whose ties Story Points and dependencies break. Critical cards go ahead of the grid, the oldest issue first.
 
 1. **Money first.** A wrong charge or a dropped one takes the higher level (owner, 2026-11-05 and 2026-11-20).
 2. **Then what a family or staff member sees.** A false claim, a missed reply or silence rates above wrong data nobody has read yet. Among these, a claim linking two clients is the worst (owner, 2026-11-05).

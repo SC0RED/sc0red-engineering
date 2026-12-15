@@ -127,6 +127,7 @@ ROLES_DIR = "roles"
 # changing this table in the same PR, where review sees it.
 ALLOWLIST = {
     (BUILDER, "triage-winston"): {"read", "rate_value", "block"},
+    (BUILDER, "triage-neurobloom"): {"read", "rate_value", "block"},
     (BUILDER, "plan"): {"read", "submit_plan", "propose_split", "block"},
     (BUILDER, "build"): {"read", "open_for_review", "block"},
     (BUILDER, "code-review"): {"read", "merged", "block"},
