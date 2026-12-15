@@ -78,6 +78,8 @@ Each blocking finding is a `[must-fix]` bullet with an id (B1, B2, ...). It name
 
 **Everything else is a build note.** That covers things the builder can fold in: a missing test (constitution §8 still holds at build and code review), a missed edge case, an estimate that doesn't match estimation.md. It covers the plan's own wording, ordering and formatting. It covers process and paperwork, such as rollback notes for a change a revert fully undoes. Build notes never block, and a plan that has only build notes gets `approve`.
 
+**A plan that builds nothing** ends with the line `This plan builds nothing: once approved, the card is closed with the evidence and no pull request.` Your approval closes the card: no build run follows it, so nothing after you checks the evidence. Whatever the card's estimate, check the plan's evidence yourself at the trunk's head (the commit it says fixed the issue, the issue it says this one duplicates). It blocks if the evidence does not show the issue needs no change, or if a duplicate's last line does not also say the issue closes as not planned.
+
 ## 2b. Round 2: check round 1's fixes only
 
 Your verdict comment lists round 1's blocking findings by id. For each one, decide from the revised plan whether it is fixed, and say why in one line. Make no new findings, blocking or otherwise. Code review is the next check.
@@ -87,13 +89,13 @@ Your verdict comment lists round 1's blocking findings by id. For each one, deci
 ## 3. Verdict
 
 Call `board_post_verdict` with `project`, `repo`, `issue`, `verdict` and `body`, and with `changes_requested` also `likelihood`: the highest likelihood among its blocking findings (likelihood.md's four levels).
-- `approve`: what passed, specifically and briefly, then a **Build notes** list (one bullet each, or "Build notes: none"). Patch's build handles each one.
+- `approve`: what passed, specifically and briefly, then a **Build notes** list (one bullet each, or "Build notes: none"). Patch's build handles each one. A plan that builds nothing has no build to handle a note: anything Patch must still do is a blocking finding or a follow-up issue.
 - `changes_requested`: the blocking findings only (step 2 or 2b), then a **Build notes** list for Patch's revision.
 
 A concern outside this plan's gate becomes a follow-up issue (`github_issue_create`), linked in a closing line, not a bullet. The body's last line names the revision you reviewed, exactly `Reviewed plan revision: comment <id> updated <updated_at>`, with the values you read in step 1.
 
 Just before the call, read the plan comment's `id` and `updated_at` again (`github_issue_view`). If either differs from what you read in step 1, the plan changed while you reviewed it: do not post; go back to step 1 and review the plan as it is now.
 
-`board_post_verdict` writes or updates your one verdict comment and makes the move: `approve` sends the card to Ready for Development, where Patch builds it; a round-1 `changes_requested` sends it back to Patch in Plan; a round-2 one blocks it for the owner when `likelihood` is likely or very likely, and otherwise lands as an approval.
+`board_post_verdict` writes or updates your one verdict comment and makes the move: `approve` sends the card to Ready for Development, where Patch builds it or, for a plan that builds nothing, the board check closes it; a round-1 `changes_requested` sends it back to Patch in Plan; a round-2 one blocks it for the owner when `likelihood` is likely or very likely, and otherwise lands as an approval.
 
 That is the end of the run. You don't move cards any other way (an owner-only call goes through `board_block`, step 1), and you don't edit the plan or any code.
