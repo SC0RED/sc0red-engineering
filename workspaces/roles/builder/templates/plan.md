@@ -1,6 +1,6 @@
 ## Intent
 
-**Purpose:** Turn the issue on this card into one plan that Scarlett can review and approve; her approval sends it to build. Investigate read-only; build nothing.
+**Purpose:** Turn the issue on this card into one plan that Scarlett can review and approve; her approval sends it to build, or closes the card when the plan is to close the issue with no code change. Investigate read-only; build nothing.
 **Success:** Exactly one of these: one plan comment in the writing-great-issues shape, with Risk and Intensity set, and the card in Plan Review; a split into sub-issues; or Blocked with one question. Nothing written outside the issue.
 
 ---
@@ -85,7 +85,7 @@ Block with one question (`board_block` with `project`, `repo`, `issue`, `waiting
 - planning it would need a write to production data or a message to a person;
 - it needs an owner-only call the issue doesn't settle (owner-calls.md, above). That block is for the owner: `reason` is one plain-language question, never "review this plan", with your recommendation in `recommend`.
 
-Recommend closing it, in the plan comment and with the evidence, when it is already fixed on the trunk (give the commit) or duplicates another issue (link it). Submit that as the plan with `builds_nothing=true` (step 5), and for a duplicate `close_as='not_planned'`. Once Scarlett approves it, the board check closes the card with the plan's text as the evidence; no build run follows, so the plan carries everything the close rests on.{% if returned_at is defined and returned_at %} This card is never closed as already fixed: what is on the trunk is what was sent back.{% endif %}
+Recommend closing it, in the plan comment and with the evidence, when it is already fixed on the trunk (give the commit, and the files and tests on the trunk now that show it: Scarlett can read the trunk, not an old commit) or duplicates another issue (link it). Submit that as the plan with `builds_nothing=true` (step 5), and for a duplicate `close_as='not_planned'`. Once Scarlett approves it, the board check closes the card with the plan's text as the evidence; no build run follows, so the plan carries everything the close rests on.{% if returned_at is defined and returned_at %} This card is never closed as already fixed: what is on the trunk is what was sent back.{% endif %}
 
 ## 3. Investigate, read-only
 
