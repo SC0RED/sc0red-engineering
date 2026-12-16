@@ -340,9 +340,12 @@ class Move(unittest.TestCase):
 class OpCallers(unittest.TestCase):
     """op probes the 1Password desktop app's group container on every call,
     and macOS blocks that read for a background process, so op hangs. Every
-    script here that calls op turns the probe off before its first call."""
+    script here that calls op turns the probe off before its first call, and
+    so does one that only exports the service account's token for a child that
+    calls op (start_daemon.sh, for the daemon)."""
 
     CALL = re.compile(r"(?<![\w./-])op\s+(read|item|run|inject|whoami)\b")
+    TOKEN = "export OP_SERVICE_ACCOUNT_TOKEN"
     SETTING = "export OP_LOAD_DESKTOP_APP_SETTINGS=false"
 
     def test_every_script_that_calls_op_turns_the_desktop_app_probe_off_first(self):
@@ -352,13 +355,15 @@ class OpCallers(unittest.TestCase):
                 continue
             code = [line for line in read(os.path.join(HERE, name)).splitlines() if not line.lstrip().startswith("#")]
             calls = [number for number, line in enumerate(code) if self.CALL.search(line)]
-            if not calls:
+            if not calls and not any(line.strip() == self.TOKEN for line in code):
                 continue
             callers.append(name)
             setting = [number for number, line in enumerate(code) if line.strip() == self.SETTING]
-            self.assertTrue(setting and setting[0] < calls[0],
-                            f"{name} calls op before `{self.SETTING}`")
-        self.assertEqual(callers, ["team_db.sh", "team_db_move_off_docker.sh", "test_daemon_survival.sh"])
+            self.assertTrue(setting, f"{name} gives op its token without `{self.SETTING}`")
+            if calls:
+                self.assertLess(setting[0], calls[0], f"{name} calls op before `{self.SETTING}`")
+        self.assertEqual(callers, ["start_daemon.sh", "team_db.sh", "team_db_move_off_docker.sh",
+                                   "test_daemon_survival.sh"])
 
 
 class Job(unittest.TestCase):
