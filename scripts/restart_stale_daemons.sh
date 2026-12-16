@@ -37,20 +37,25 @@
 # a daemon with a full queue would take its next job seconds after each run
 # and never be idle at the instant a sync looks: Agency#1147.) The restart
 # sets the flag to `stale-restart` (Agency only tests that the key exists), so
-# a later sync knows the flag as this restart's own. A flag with any other
-# value is another stop's (the daemon is already stopping) and is left alone.
-# A daemon back on `current` without a restart (`current` moved back) while
-# its `stale-restart` flag is set has the flag removed, or it would take no
-# job again.
+# a later sync knows the flag as this script's own, kept from an earlier sync.
+# A flag with any other value is another stop's (the daemon is already
+# stopping) and is left alone. A daemon on `current` whose `stale-restart`
+# flag is set (`current` moved back, or a migration stop that is no longer
+# waiting) has the flag removed, or it would take no job again.
 #
 # `stop` is the box deploy's "stop every service" before a migration: the same
-# drain test on every running daemon at once. All idle: each is stopped
-# (stop_launchd_job.sh), its name first written to state/stopped-daemons, and
-# it exits 0. Any one busy (or unreachable): every flag it set is removed,
-# nothing is stopped, exit 2. A stop that fails: exit 1. A `stale-restart`
-# flag is no other stop's: that daemon's slots are counted like any other's
-# (idle, it is stopped; busy, exit 2), and the flag is never removed here, so
-# the daemon still restarts once its runs end. `start` bootstraps
+# drain test on every running daemon at once, under the same `stale-restart`
+# flag. All idle: each is stopped (stop_launchd_job.sh), its name first
+# written to state/stopped-daemons, and it exits 0. Any one busy: nothing is
+# stopped and it exits 2, with every flag kept, so each daemon finishes the
+# runs it has and takes no new job, and the first later sync that finds them
+# all idle stops them. (Were the flags removed, the daemons would have to be
+# idle all at the same instant by chance, and with full queues never are: a
+# release with a migration is then never installed.) The sync runs no restart
+# while its stop waits, and its restart at the end of any other sync is what
+# takes a kept flag off a daemon on `current`. A daemon whose Redis cannot be
+# reached or whose slots cannot be read counts as busy. One whose agent.env has no limits: exit 1, with the
+# flags this call set removed. A stop that fails: exit 1. `start` bootstraps
 # each daemon in state/stopped-daemons from its launchd plist (one still
 # loaded is left alone) and removes the list once all are running, so a
 # daemon left stopped by a sync that died is started by the next.
@@ -120,7 +125,8 @@ setting() { sed -n "s/^$1=//p" "$2" | tail -1; }
 env_of() { echo "$RUNTIME/workspaces/$1/agent.env"; }
 redis() { local url=$1; shift; "$REDIS_CLI" -u "$url" "$@" 2>&1; }
 gate_of() { echo "agency:concurrency:$1"; }
-# The draining flag's value while a stale daemon waits for its restart.
+# The draining flag's value while a daemon finishes its runs for this script:
+# a stale daemon before its restart, any daemon before a migration stop.
 PENDING=stale-restart
 lift() {
   local undone
@@ -256,18 +262,17 @@ done
 
 # Set the daemon's draining flag, then count its free slots. 0: flagged, every
 # slot free. 1: left alone (busy, another stop's flag, Redis unreachable),
-# logged with $2, why it was wanted. pending is 1 when the flag is a stale
-# restart's from an earlier sync, not set by this call.
+# logged with $2, why it was wanted. pending is 1 when the flag is this
+# script's own from an earlier sync, not set by this call; raised is 1 when
+# this call set it.
 #
-# The restart ($mode) keeps its flag on a busy daemon, so it takes no new job
-# and a later sync restarts it; `stop` removes the flag it set, and leaves a
-# stale restart's.
+# The flag stays on a busy daemon, so it takes no new job and a later sync
+# restarts or stops it.
 drain() {
-  local agent=$1 why=$2 flagged=0 free value=1
-  pending=0
-  [ "$mode" = restart ] && value=$PENDING
+  local agent=$1 why=$2 flagged=0 free
+  pending=0 raised=0
   limits "$agent" "$why" || { status=1; return 1; }
-  raise_flag "$agent" "$why" "$value" || flagged=$?
+  raise_flag "$agent" "$why" "$PENDING" || flagged=$?
   if [ "$flagged" = 2 ]; then
     if ! flag_pending "$agent"; then
       log "$agent $why, but it is already draining; left alone"
@@ -277,33 +282,42 @@ drain() {
     flagged=0
   fi
   [ "$flagged" = 0 ] || { log "$agent: try again on a later sync"; return 1; }
+  [ "$pending" = 1 ] || raised=1
   if free=$(free_slots "$agent" "$why") && [ "$free" -ge "$permits" ]; then
     return 0
   fi
-  if [ "$mode" = restart ] && [ -n "$free" ]; then
-    log "$agent $why; it takes no new job and restarts when its $((permits - free)) run(s) in flight end"
+  if [ -n "$free" ]; then
+    if [ "$mode" = restart ]; then
+      log "$agent $why; it takes no new job and restarts when its $((permits - free)) run(s) in flight end"
+    else
+      log "$agent $why; it takes no new job and stops on a later sync, when its $((permits - free)) run(s) in flight have ended"
+    fi
     return 1
   fi
-  [ "$mode" = stop ] && [ "$pending" = 1 ] || lift "$agent"
-  if [ -n "$free" ]; then
-    log "$agent $why; $((permits - free)) run(s) in flight, stop on a later sync"
-  fi
+  # Its slots cannot be read. A stop keeps the flag, like any other it waits
+  # under; a restart is called off, and a later sync tries it again.
+  [ "$mode" = stop ] || lift "$agent"
   return 1
 }
 
 if [ "$mode" = stop ]; then
-  # drained: every daemon found idle. flagged: those whose flag this set.
-  drained=() flagged=()
+  # drained: every daemon found idle. flagged: those whose flag this call
+  # set. Every daemon is flagged before any is waited for, so they all finish
+  # their runs at once.
+  drained=() flagged=() waiting=0
   for i in "${!names[@]}"; do
     if drain "${names[$i]}" "(pid ${pids[$i]}) must stop for a migration"; then
       drained+=("${names[$i]}")
-      [ "$pending" = 1 ] || flagged+=("${names[$i]}")
     else
-      for agent in ${flagged[@]+"${flagged[@]}"}; do lift "$agent"; done
-      [ "$status" = 0 ] && exit 2
-      exit $status
+      waiting=1
     fi
+    [ "$raised" = 1 ] && flagged+=("${names[$i]}")
   done
+  if [ "$status" != 0 ]; then
+    for agent in ${flagged[@]+"${flagged[@]}"}; do lift "$agent"; done
+    exit $status
+  fi
+  [ "$waiting" = 0 ] || exit 2
   mkdir -p "$(dirname "$stopped_list")"
   for agent in ${drained[@]+"${drained[@]}"}; do
     echo "$agent" >> "$stopped_list"
@@ -323,12 +337,13 @@ fi
 for i in "${!names[@]}"; do
   agent=${names[$i]} pid=${pids[$i]} was=${wases[$i]}
   if [ -z "$was" ]; then
-    # On `current` without a restart (`current` moved back): the flag an
-    # earlier sync left would keep it from every job.
+    # On `current` under a flag an earlier sync kept (`current` moved back,
+    # or a migration stop that is no longer waiting): it would keep the
+    # daemon from every job.
     redis_url=$(setting REDIS_URL "$(env_of "$agent")" 2>/dev/null)
     if [ -n "$redis_url" ] && flag_pending "$agent"; then
       lift "$agent"
-      log "$agent (pid $pid) is on $current again; its pending restart is off and it takes jobs again"
+      log "$agent (pid $pid) is on $current again; nothing waits for its runs to end any more, so its draining flag is off and it takes jobs again"
     fi
     continue
   fi

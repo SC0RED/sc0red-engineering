@@ -36,6 +36,10 @@ pg_bin=$(cat "$RUNTIME/team-db/pg-bin")
 # The admin login's password, from the item team_db.sh made, as it reads it.
 OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -s "${OP_SERVICE_ACCOUNT_KEYCHAIN_ITEM:-sc0red-agency-op-service-account}" -w)
 export OP_SERVICE_ACCOUNT_TOKEN
+# op probes the 1Password desktop app's group container on every call, even
+# with a service account token; macOS blocks that read for a background
+# process, so op hangs. This turns the probe off.
+export OP_LOAD_DESKTOP_APP_SETTINGS=false
 PGPASSWORD=$(op read "op://Engineering/Agency team daemons/admin_password")
 export PGPASSWORD
 PSQL=("$pg_bin/psql" -h 127.0.0.1 -p 5460 -U agency_team_admin -d agency_team -X -tAc)

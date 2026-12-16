@@ -30,6 +30,10 @@ set +a
 OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -s "$OP_SERVICE_ACCOUNT_KEYCHAIN_ITEM" -w 2>/dev/null) \
   || fail "no login-keychain item $OP_SERVICE_ACCOUNT_KEYCHAIN_ITEM (keychain locked until login, or item missing)"
 export OP_SERVICE_ACCOUNT_TOKEN
+# op probes the 1Password desktop app's group container on every call, even
+# with a service account token; macOS blocks that read for a background
+# process, so op hangs. This turns the probe off.
+export OP_LOAD_DESKTOP_APP_SETTINGS=false
 
 printf 'start-daemon: %s starting %s on port %s on release %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$agent" "$PORT" "$(readlink "$RUNTIME/current")"
 exec "$RUNTIME/bin/run_on_release.sh" "$RUNTIME/current/agency/agency"
