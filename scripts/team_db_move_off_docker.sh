@@ -86,6 +86,10 @@ container=$(docker exec "$CONTAINER" psql -U "$ADMIN" -d "$DATABASE" -X -Atc 'SH
 OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -s "$KEYCHAIN_ITEM" -w 2>/dev/null) \
   || fail "no login-keychain item $KEYCHAIN_ITEM"
 export OP_SERVICE_ACCOUNT_TOKEN
+# op probes the 1Password desktop app's group container on every call, even
+# with a service account token; macOS blocks that read for a background
+# process, so op hangs. This turns the probe off.
+export OP_LOAD_DESKTOP_APP_SETTINGS=false
 
 # Start the daemons and the sync job again: both are tried, and the exit is
 # non-zero, named on stderr, when either did not start.

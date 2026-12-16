@@ -142,7 +142,11 @@ esac
 esac
 """,
     "bin/security": "#!/usr/bin/env bash\necho service-account-token\n",
-    "bin/op": "#!/usr/bin/env bash\n" + LOG + "echo admin-password\n",
+    # As on this Mac from a background process: op answers only with its
+    # desktop-app probe turned off.
+    "bin/op": "#!/usr/bin/env bash\n" + LOG
+              + '[ "${OP_LOAD_DESKTOP_APP_SETTINGS:-}" = false ] || { echo "op: would hang on the desktop app" >&2; exit 1; }\n'
+              + "echo admin-password\n",
     "pg/postgres": "#!/usr/bin/env bash\necho \"postgres (PostgreSQL) $FAKE_NATIVE_VERSION (Homebrew)\"\n",
     "pg/psql": "#!/usr/bin/env bash\n" + LOG + """case "$*" in
   *-Atc*) echo "$FAKE_COUNTS_AFTER" | tr , '\\n' ;;
@@ -331,6 +335,30 @@ class Move(unittest.TestCase):
         os.remove(os.path.join(self.home, "Library", "LaunchAgents", "com.sc0red.agency-team-db.plist"))
         done, calls = self.move()
         self.assert_refused(done, calls, "make install-team-db")
+
+
+class OpCallers(unittest.TestCase):
+    """op probes the 1Password desktop app's group container on every call,
+    and macOS blocks that read for a background process, so op hangs. Every
+    script here that calls op turns the probe off before its first call."""
+
+    CALL = re.compile(r"(?<![\w./-])op\s+(read|item|run|inject|whoami)\b")
+    SETTING = "export OP_LOAD_DESKTOP_APP_SETTINGS=false"
+
+    def test_every_script_that_calls_op_turns_the_desktop_app_probe_off_first(self):
+        callers = []
+        for name in sorted(os.listdir(HERE)):
+            if not name.endswith(".sh"):
+                continue
+            code = [line for line in read(os.path.join(HERE, name)).splitlines() if not line.lstrip().startswith("#")]
+            calls = [number for number, line in enumerate(code) if self.CALL.search(line)]
+            if not calls:
+                continue
+            callers.append(name)
+            setting = [number for number, line in enumerate(code) if line.strip() == self.SETTING]
+            self.assertTrue(setting and setting[0] < calls[0],
+                            f"{name} calls op before `{self.SETTING}`")
+        self.assertEqual(callers, ["team_db.sh", "team_db_move_off_docker.sh", "test_daemon_survival.sh"])
 
 
 class Job(unittest.TestCase):

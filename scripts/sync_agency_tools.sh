@@ -64,7 +64,8 @@
 # its manifest, and only then swaps; the stopped daemons start on the new
 # `current` when the sync ends (restart_stale_daemons.sh start). A fresh
 # install has no record, so its first release provisions the database. A run
-# in flight leaves `current` as it was, and the next sync tries again. A failed
+# in flight leaves `current` as it was, with every daemon told to take no new
+# job, and the first later sync that finds them all idle goes on. A failed
 # provisioning, even one that failed after migrating, records nothing and exits
 # 1 with `current` as it was; the daemons start again on it, and the next sync
 # provisions again.
@@ -125,18 +126,23 @@ if ! ln -s "$$" "$lock" 2>/dev/null; then
 fi
 
 work=""
+# 1 once this sync's migration stop found a run in flight and left the daemons
+# finishing their runs for a later sync.
+stop_waiting=0
 
 # However this sync ends (installed, already installed, or refused with
 # `current` unchanged): start any daemon stopped for a migration, on whatever
 # `current` now is, then move each daemon still on an older release onto
 # `current` once it has no run in flight. A busy daemon is retried by the next
-# sync, so it never stays behind. A failed start or restart makes the sync
-# exit 1. The lock goes last.
+# sync, so it never stays behind. That restart also lets a daemon on `current`
+# take jobs again when an earlier sync's migration stop left it finishing its
+# runs, so it is not run by a sync whose own stop is still waiting. A failed
+# start or restart makes the sync exit 1. The lock goes last.
 finish() {
   local status=$?
   [ -n "$work" ] && rm -rf "$work"
   "$RESTART_DAEMONS" start || status=1
-  "$RESTART_DAEMONS" || status=1
+  [ "$stop_waiting" = 1 ] || "$RESTART_DAEMONS" || status=1
   rm -f "$lock"
   exit "$status"
 }
@@ -311,6 +317,7 @@ if [ "$current_rel" != "releases/$name" ]; then
     "$RESTART_DAEMONS" stop || stopped=$?
     if [ "$stopped" = 2 ]; then
       log "a daemon has a run in flight; current left as it was until every daemon is idle (a later sync)"
+      stop_waiting=1
       exit 0
     fi
     [ "$stopped" = 0 ] || die "the daemons did not all stop for the migration"

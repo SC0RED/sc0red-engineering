@@ -635,7 +635,9 @@ class SyncTest(unittest.TestCase):
         done = self.synced(102, FAKE_STOP_STATUS="2")
         self.assertIn("a daemon has a run in flight; current left as it was", done.stdout)
         self.assertEqual(self.current(), old)
-        self.assertFalse([c for c in self.calls()[before:] if c.startswith("provision")])
+        # No restart while the stop waits: it would let the daemons on
+        # `current` take jobs again, and they would never all be idle.
+        self.assertEqual(self.calls()[before:], [f"stop {old}", f"start {old}"])
         self.assertEqual(read(os.path.join(self.runtime, "state", "run-id")).strip(), "101")
         # The next sync, with the daemons idle, installs it from the built release.
         done = self.synced(102)
@@ -922,7 +924,7 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.kickstarted(after), [])
         self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left the daemon refusing work")
-        self.assertIn("its pending restart is off", done.stdout)
+        self.assertIn("its draining flag is off and it takes jobs again", done.stdout)
 
     def test_a_daemon_on_current_under_another_stops_flag_is_left_alone(self):
         self.record(4242, self.CURRENT)
@@ -986,16 +988,64 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertEqual(self.stopped_list(), ["patch", "scarlett"])
         self.assertEqual(self.kickstarted(after), [])
 
-    def test_stop_with_any_daemon_busy_stops_none_and_exits_2(self):
+    def test_stop_with_any_daemon_busy_stops_none_exits_2_and_keeps_every_flag(self):
+        # patch sorts first and is the busy one: scarlett is flagged all the same.
         self.add_agent("scarlett", 2)
-        done, after = self.run_restart(mode=["stop"], pids={"com.sc0red.agency-scarlett": 5151},
-                                       redis={"agency:concurrency:scarlett": 1})
+        done, after = self.run_restart(mode=["stop"], free=1, pids={"com.sc0red.agency-scarlett": 5151},
+                                       redis={"agency:concurrency:scarlett": 2})
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
         self.assertEqual(self.changes(after), [], "stopped a daemon while another had a run")
-        self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left an idle daemon refusing work")
-        self.assertNotIn("agency:concurrency:scarlett:draining", after["redis"])
+        for gate in (self.GATE, "agency:concurrency:scarlett"):
+            self.assertEqual(after["redis"].get(f"{gate}:draining"), "stale-restart", "let the daemon take a new job")
         self.assertIn("1 run(s) in flight", done.stdout)
         self.assertIsNone(self.stopped_list())
+
+    def stop_pass(self, state):
+        """One sync's migration stop on the keyspace the last pass left."""
+        with open(self.state, "w") as f:
+            json.dump({**state, "launchctl": []}, f)
+        done = subprocess.run(["bash", RESTARTER, "stop"], env=self.env, capture_output=True, text=True)
+        with open(self.state) as f:
+            return done, json.load(f)
+
+    def test_a_stop_keeps_its_flags_until_a_pass_finds_every_daemon_idle(self):
+        # scarlett has a run in flight for three passes; patch is idle throughout.
+        self.add_agent("scarlett", 2)
+        flags = [f"{self.GATE}:draining", "agency:concurrency:scarlett:draining"]
+        state = {"pids": {self.LABEL: 4242, "com.sc0red.agency-scarlett": 5151},
+                 "redis": {self.GATE: 2, "agency:concurrency:scarlett": [1, 1, 1, 2]}}
+        for number in (1, 2, 3):
+            done, state = self.stop_pass(state)
+            self.assertEqual(done.returncode, 2, f"pass {number}: " + done.stdout + done.stderr)
+            self.assertEqual(self.changes(state), [], f"pass {number} stopped a daemon")
+            self.assertEqual([state["redis"].get(flag) for flag in flags], ["stale-restart"] * 2,
+                             f"pass {number} lifted a flag")
+            self.assertIsNone(self.stopped_list())
+        done, state = self.stop_pass(state)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        uid = os.getuid()
+        self.assertEqual(self.changes(state), [f"bootout gui/{uid}/{self.LABEL}",
+                                               f"bootout gui/{uid}/com.sc0red.agency-scarlett"])
+        self.assertEqual(self.stopped_list(), ["patch", "scarlett"])
+
+    def test_a_kept_stop_flag_is_lifted_by_a_sync_that_is_not_waiting(self):
+        # The sync ended another way (a newer run, a refused release): its
+        # closing restart lets the daemon on `current` take jobs again.
+        self.record(4242, self.CURRENT)
+        done, state = self.stop_pass({"pids": {self.LABEL: 4242}, "redis": {self.GATE: 1}})
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        done, after = self.run_restart(free=1, redis=state["redis"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left the daemon refusing work")
+
+    def test_stop_with_a_daemon_it_cannot_drain_exits_1_and_lifts_the_flags_it_set(self):
+        self.add_agent("scarlett", 2)
+        with open(os.path.join(self.runtime, "workspaces", "scarlett", "agent.env"), "w") as f:
+            f.write("PORT=8811\n")
+        done, after = self.run_restart(mode=["stop"], pids={"com.sc0red.agency-scarlett": 5151})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [])
+        self.assertNotIn(f"{self.GATE}:draining", after["redis"], "left an idle daemon refusing work")
 
     def test_stop_stops_an_idle_daemon_whose_restart_is_pending(self):
         done, after = self.run_restart(mode=["stop"], redis={f"{self.GATE}:draining": "stale-restart"})
@@ -1004,7 +1054,7 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertEqual(self.stopped_list(), ["patch"])
 
     def test_stop_with_a_pending_restart_still_busy_exits_2_and_keeps_its_flag(self):
-        # scarlett sorts after patch: idle, flagged by this stop, then lifted.
+        # scarlett sorts after patch: idle, flagged by this stop, and kept.
         self.add_agent("scarlett", 2)
         done, after = self.run_restart(mode=["stop"], free=1, pids={"com.sc0red.agency-scarlett": 5151},
                                        redis={"agency:concurrency:scarlett": 2,
@@ -1012,7 +1062,7 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
         self.assertEqual(self.changes(after), [])
         self.assertEqual(after["redis"].get(f"{self.GATE}:draining"), "stale-restart", "called off the restart")
-        self.assertNotIn("agency:concurrency:scarlett:draining", after["redis"])
+        self.assertEqual(after["redis"].get("agency:concurrency:scarlett:draining"), "stale-restart")
         self.assertIsNone(self.stopped_list())
 
     def test_stop_with_another_daemon_busy_keeps_a_pending_restarts_flag(self):
@@ -1023,7 +1073,7 @@ class RestartStaleDaemonsTest(unittest.TestCase):
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
         self.assertEqual(self.changes(after), [])
         self.assertEqual(after["redis"].get(f"{self.GATE}:draining"), "stale-restart", "called off the restart")
-        self.assertNotIn("agency:concurrency:scarlett:draining", after["redis"])
+        self.assertEqual(after["redis"].get("agency:concurrency:scarlett:draining"), "stale-restart")
 
     def test_a_failed_stop_keeps_a_pending_restarts_flag(self):
         self.env["STOP_JOB"] = "false"
