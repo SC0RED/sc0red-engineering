@@ -1028,6 +1028,15 @@ class RestartStaleDaemonsTest(unittest.TestCase):
                                                f"bootout gui/{uid}/com.sc0red.agency-scarlett"])
         self.assertEqual(self.stopped_list(), ["patch", "scarlett"])
 
+    def test_stop_with_unreadable_slots_exits_2_and_keeps_every_flag(self):
+        self.add_agent("scarlett", 2)
+        done, after = self.run_restart(mode=["stop"], free="WRONGTYPE", pids={"com.sc0red.agency-scarlett": 5151},
+                                       redis={"agency:concurrency:scarlett": 2})
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertEqual(self.changes(after), [])
+        for gate in (self.GATE, "agency:concurrency:scarlett"):
+            self.assertEqual(after["redis"].get(f"{gate}:draining"), "stale-restart", "let the daemon take a new job")
+
     def test_a_kept_stop_flag_is_lifted_by_a_sync_that_is_not_waiting(self):
         # The sync ended another way (a newer run, a refused release): its
         # closing restart lets the daemon on `current` take jobs again.

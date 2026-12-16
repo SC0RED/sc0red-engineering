@@ -54,7 +54,7 @@
 # release with a migration is then never installed.) The sync runs no restart
 # while its stop waits, and its restart at the end of any other sync is what
 # takes a kept flag off a daemon on `current`. A daemon whose Redis cannot be
-# reached counts as busy. One whose agent.env has no limits: exit 1, with the
+# reached or whose slots cannot be read counts as busy. One whose agent.env has no limits: exit 1, with the
 # flags this call set removed. A stop that fails: exit 1. `start` bootstraps
 # each daemon in state/stopped-daemons from its launchd plist (one still
 # loaded is left alone) and removes the list once all are running, so a
@@ -264,7 +264,7 @@ done
 # slot free. 1: left alone (busy, another stop's flag, Redis unreachable),
 # logged with $2, why it was wanted. pending is 1 when the flag is this
 # script's own from an earlier sync, not set by this call; raised is 1 when
-# this call set it and left it set.
+# this call set it.
 #
 # The flag stays on a busy daemon, so it takes no new job and a later sync
 # restarts or stops it.
@@ -294,8 +294,9 @@ drain() {
     fi
     return 1
   fi
-  # Its slots cannot be read: nothing can tell when it is idle.
-  [ "$mode" = stop ] && [ "$pending" = 1 ] || { lift "$agent"; raised=0; }
+  # Its slots cannot be read. A stop keeps the flag, like any other it waits
+  # under; a restart is called off, and a later sync tries it again.
+  [ "$mode" = stop ] || lift "$agent"
   return 1
 }
 
