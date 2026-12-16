@@ -42,13 +42,14 @@
 # sc0red-patch token on every use, with those permissions and no Projects
 # permission, so `gh project item-edit` cannot move a card. The App's id and
 # key (BOARD_GITHUB_APP_ID, BOARD_GITHUB_APP_PRIVATE_KEY in op-bindings.json)
-# never reach the run. A stage that runs make declares `reads:`, the repos a
-# card's repo builds against (agency-tools' make needs SC0RED/Agency's
-# contracts/; Agency's resolves its agency-tools partner and fetches
-# winston-agency's contract gate; winston-agency's scripts/ci_deps.py fetches
-# Agency development and agency-tools main), once (&build_reads) for every such stage:
-# git and `agency github-token --repo` get each a token of its own that can
-# only read it, so the run still writes only the card's repo.
+# never reach the run. Every stage declares `reads:`, once (&build_reads): the
+# repos a card's repo builds against, which are also the ones a plan for it
+# has to read (agency-tools' make needs SC0RED/Agency's contracts/; Agency's
+# resolves its agency-tools partner and fetches winston-agency's contract
+# gate; winston-agency's scripts/ci_deps.py fetches Agency development and
+# agency-tools main; check_workspace.py's BUILD_READS). git and
+# `agency github-token --repo` get each a token of its own that can only read
+# its code, so the run still writes only the card's repo.
 #
 # Concurrency (MAX_CONCURRENT_RUNS) is a daemon setting, not a workspace one;
 # it lives in agent.env beside this file.
@@ -210,6 +211,10 @@ routing:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
           permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:read,checks:read,statuses:read,metadata:read
+          reads: &build_reads
+            SC0RED/Agency: [SC0RED/agency-tools, SC0RED/winston-agency]
+            SC0RED/agency-tools: [SC0RED/Agency]
+            SC0RED/winston-agency: [SC0RED/Agency, SC0RED/agency-tools]
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 4500
         singleFlightFailClosed: true
@@ -235,10 +240,7 @@ routing:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
           permissions: contents:write,pull_requests:write,issues:write,workflows:write,actions:write,checks:read,statuses:read,metadata:read
-          reads: &build_reads
-            SC0RED/Agency: [SC0RED/agency-tools, SC0RED/winston-agency]
-            SC0RED/agency-tools: [SC0RED/Agency]
-            SC0RED/winston-agency: [SC0RED/Agency, SC0RED/agency-tools]
+          reads: *build_reads
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 12600
         singleFlightFailClosed: true
@@ -309,7 +311,7 @@ routing:
       # Propose the card's Business Value, write the reason into the issue,
       # and leave it in Backlog. Short and cheap on purpose: Sonnet at
       # low effort, a small turn budget and a 10-minute timeout, read-only
-      # GitHub access. Triage never proposes Critical: a person sets it on
+      # GitHub access (the same reads map as every stage here). Triage never proposes Critical: a person sets it on
       # the board (board.rate_value refuses it otherwise). The sweep
       # dispatches Triage ahead of every other stage, behind only a Critical
       # card and a card sent back from verification: a run takes
@@ -329,6 +331,7 @@ routing:
           appIdSecret: BOARD_GITHUB_APP_ID
           appKeySecret: BOARD_GITHUB_APP_PRIVATE_KEY
           permissions: contents:read,issues:read,metadata:read
+          reads: *build_reads
         singleFlightKey: '{{ repo }}#{{ issue }}'
         singleFlightTtlSecs: 2400
         singleFlightFailClosed: true
