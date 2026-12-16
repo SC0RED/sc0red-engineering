@@ -122,7 +122,14 @@ routing:
           # first; Patch once her scarlett/review/<base> status, posted by the
           # sc0red-scarlett App, is green on the head.
           # Ready for Development is not a stage column: Scarlett's approval
-          # moves cards there and the sweep claims them into In Development.
+          # moves cards there and the sweep claims them into In Development,
+          # or, for an approved plan that builds nothing, closes them itself
+          # with no build run. For that it reads the plan and the verdict
+          # under the builder's and the reviewer's Apps, which it takes as
+          # its own secrets (BOARD_BUILDER_APP_ID, BOARD_REVIEWER_APP_ID in
+          # op-bindings.json): a rule's envSecrets does not reach the sweep.
+          # Agency gives a schedule rule only its providers' envSecrets, and
+          # a pass queued by a run's end none.
           # Overlap: a schedule rule takes no singleFlightKey. One daemon fires
           # this rule from a loop that awaits each fire, preRun included, so
           # its own passes are serial, except that a fire missed at boot is

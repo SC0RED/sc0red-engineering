@@ -20,7 +20,7 @@ The board is the state, and the board check moves it: `agency_tools.board.sweep`
 |---|---|---|---|
 | New → Triage | Patch | `triage-<board>` | `board.rate_value` (the issue's `## Business value` section, and the Business Value and Velocity fields, per that board's guide and `estimation.md`; → Backlog), or `board.block` |
 | Plan → Planning | Patch | `plan` | `board.submit_plan` (→ Plan Review), `board.propose_split`, or `board.block` |
-| Plan Review | Scarlett | `plan-review` | `board.post_verdict` (approve → Ready for Development) |
+| Plan Review | Scarlett | `plan-review` | `board.post_verdict` (approve → Ready for Development; an approved plan that builds nothing is closed there by the board check, with no build run) |
 | Ready for Development → In Development | Patch | `build` | `board.open_for_review` (→ Code Review) |
 | Code Review | Scarlett | `code-review` | read-only review (diff, Astra, GitHub CI; she never runs the PR's code), then `scarlett/review/<base>` posted by `scarlett.post_review` (the gate's `scarlett-review`; only Scarlett's code-review stage holds it), or `board.block` with the findings |
 | Code Review | Patch | `code-review` | merge through the gate once Scarlett's status is on the head, deploy watched (except an ordinary card in winston-agency, agency-tools or Agency, which the nightly deploy carries), Steps to Verify posted, then `board.merged` |

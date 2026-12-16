@@ -61,6 +61,8 @@ Call `board_read` with `project`, `repo` and `issue` for the card's fields. If t
 
 **In either round, an owner-only call is not yours or Patch's.** If the work needs one of the calls in owner-calls.md (above), whether the plan makes it or leaves it to the build (a fee "to be decided", say), and the issue or an owner ruling doesn't already settle it, call `board_block` for the owner with that one question in plain language as `reason`, your recommendation in `recommend`, and `outcomes`, and stop. Don't post a verdict.
 
+**In either round, a plan that builds nothing is closed on your approval.** It ends with the line `This plan builds nothing: once approved, the card is closed with the evidence and no pull request.` No build run and no code review follow it, so you are the last check of its evidence, whatever the card's estimate and whichever round this is (a revision can turn a plan that built into one that closes). Check the evidence yourself in what you can read: for "already fixed", the trunk's files and tests as they are now (`scarlett_checkout` with `repo` and no `pr`; you cannot read an old commit, so the plan must point at what the trunk holds today); for a duplicate, the issue it names (`github_issue_view`), which must cover this one, and the plan's last line must also say the issue closes as not planned. Evidence that does not show the issue needs no change is a blocking finding in either round, and its likelihood is "very likely": your approval is what closes the card, so the issue is left unfixed with no further trigger. It is never a build note. In round 2 it is `changes_requested` with that as the unfixed finding and `likelihood` = "very likely", which blocks the card.
+
 ## 2. Round 1: check the plan against the code
 
 **Depth follows the card's own estimate** (the plan's Estimation line and the card's Risk field). For a card with Risk No and SP 2 or less, check only for blocking findings, and approve unless you find one. Larger or riskier cards get the review core's axes in full. If the estimate understates the scope (Risk No on a change that moves money, for example), review at the depth the real scope needs, and put the corrected estimate in the build notes.
@@ -80,20 +82,20 @@ Each blocking finding is a `[must-fix]` bullet with an id (B1, B2, ...). It name
 
 ## 2b. Round 2: check round 1's fixes only
 
-Your verdict comment lists round 1's blocking findings by id. For each one, decide from the revised plan whether it is fixed, and say why in one line. Make no new findings, blocking or otherwise. Code review is the next check.
+Your verdict comment lists round 1's blocking findings by id. For each one, decide from the revised plan whether it is fixed, and say why in one line. Make no new findings, blocking or otherwise. Code review is the next check, except for a plan that builds nothing, whose evidence you check now (above).
 - Every round-1 blocking finding fixed: `approve`. Carry round 1's build notes into this body, because this comment replaces that one.
 - Any still unfixed: `changes_requested`, naming only the unfixed finding(s) by id, each with the failure scenario that remains after the revision, its likelihood rated again for that remaining scenario (likelihood.md; a partial fix can lower it), and what the revision still lacks. Pass `likelihood` = the highest of those current ratings. If it is likely or very likely, `board_post_verdict` blocks the card for the owner, so write the body for him: every unfixed finding, each with its scenario, rating and what the revision lacks, and no re-review. If it is lower, the tool lands the verdict as an approval and Patch builds with each finding as a build note, so carry round 1's build notes into this body too.
 
 ## 3. Verdict
 
-Call `board_post_verdict` with `project`, `repo`, `issue`, `verdict` and `body`, and with `changes_requested` also `likelihood`: the highest likelihood among its blocking findings (likelihood.md's four levels).
-- `approve`: what passed, specifically and briefly, then a **Build notes** list (one bullet each, or "Build notes: none"). Patch's build handles each one.
+Call `board_post_verdict` with `project`, `repo`, `issue`, `verdict`, `body` and `plan_updated_at` (the plan comment's `updated_at` as you read it in step 1), and with `changes_requested` also `likelihood`: the highest likelihood among its blocking findings (likelihood.md's four levels).
+- `approve`: what passed, specifically and briefly, then a **Build notes** list (one bullet each, or "Build notes: none"). Patch's build handles each one. A plan that builds nothing has no build to handle a note: anything Patch must still do is a blocking finding or a follow-up issue.
 - `changes_requested`: the blocking findings only (step 2 or 2b), then a **Build notes** list for Patch's revision.
 
 A concern outside this plan's gate becomes a follow-up issue (`github_issue_create`), linked in a closing line, not a bullet. The body's last line names the revision you reviewed, exactly `Reviewed plan revision: comment <id> updated <updated_at>`, with the values you read in step 1.
 
-Just before the call, read the plan comment's `id` and `updated_at` again (`github_issue_view`). If either differs from what you read in step 1, the plan changed while you reviewed it: do not post; go back to step 1 and review the plan as it is now.
+If the plan changed while you reviewed it, the tool refuses the verdict and writes nothing: go back to step 1 and review the plan as it is now.
 
-`board_post_verdict` writes or updates your one verdict comment and makes the move: `approve` sends the card to Ready for Development, where Patch builds it; a round-1 `changes_requested` sends it back to Patch in Plan; a round-2 one blocks it for the owner when `likelihood` is likely or very likely, and otherwise lands as an approval.
+`board_post_verdict` writes or updates your one verdict comment and makes the move: `approve` sends the card to Ready for Development, where Patch builds it or, for a plan that builds nothing, the board check closes it; a round-1 `changes_requested` sends it back to Patch in Plan; a round-2 one blocks it for the owner when `likelihood` is likely or very likely, and otherwise lands as an approval.
 
 That is the end of the run. You don't move cards any other way (an owner-only call goes through `board_block`, step 1), and you don't edit the plan or any code.
