@@ -49,10 +49,9 @@ Neither knows what this design promises, so this checks that:
   the card's repo. A builder's stage on a board with a spec repo (SPEC_REPOS)
   reads, for each repo on that board, the board's other repos and the spec
   repo: a feature there spans them, so a run in one must read the rest. A
-  stage whose template runs make (make-verified) also reads BUILD_READS'
-  entries for the repos on its team's boards: the repos each card repo's
-  make reads besides itself. Every other stage, and every reviewer's,
-  declares none;
+  builder's stage also reads BUILD_READS' entries for the repos on its
+  team's boards: the repos each card repo builds against, which its make
+  fetches and a plan for it has to read. A reviewer's stage declares none;
 - a stage template that runs gh says to call it as
   `GH_TOKEN=$("$AGENCY_BINARY" github-token) gh ...`: Agency gives a stage
   run's gh no token and an empty config, so a plain gh has no credential;
@@ -220,9 +219,11 @@ NON_BOARD_TOOLS = {
 # A reviewer runs as the user that can read her App key, so she never executes
 # a PR's code: her workspace never names the make recorder.
 MAKE_RECORDER = "make-verified"
-#: The repos a card repo's `make` reads besides itself (githubRunToken
-#: `reads:`, card repo to the repos it reads). A stage that runs make declares
-#: the entries for the repos on its team's boards. agency-tools' make needs
+#: The repos a card repo builds against (githubRunToken `reads:`, card repo to
+#: the repos it reads). Every builder's stage declares the entries for the
+#: repos on its team's boards: make fetches them, and a plan that reaches into
+#: one has to read it (12/15, winston-agency#2385 blocked in Planning on "the
+#: claim does not cover SC0RED/Agency"). agency-tools' make needs
 #: SC0RED/Agency's contracts/. Agency's resolves and installs its agency-tools
 #: partner (test-tools) and fetches winston-agency's contract gate
 #: (test-runtime-assets); without them every Agency card blocked on make
@@ -338,13 +339,13 @@ def spec_reads(boards):
     return reads
 
 
-def check_reads(agent, role, ws, rule, boards, findings):
+def check_reads(agent, role, rule, boards, findings):
     """A stage's run reads exactly: for a builder, what a card on a board with
-    a spec repo spans; for a stage that runs make, what the make of each repo
-    on its team's boards builds against."""
-    expected = spec_reads(boards) if role == BUILDER else {}
-    path = workspace_file(ws, rule.get("messageTemplate"))
-    if path is not None and MAKE_RECORDER in open(path, encoding="utf-8").read():
+    a spec repo spans, and what each repo on its team's boards builds against;
+    for a reviewer, nothing."""
+    expected = {}
+    if role == BUILDER:
+        expected = spec_reads(boards)
         for repo in board_repos(boards) & set(BUILD_READS):
             expected[repo] = expected.get(repo, set()) | set(BUILD_READS[repo])
     reads = (rule.get("githubRunToken") or {}).get("reads") or {}
@@ -422,7 +423,7 @@ def check_agent(agent, role, ws, boards, cited, findings):
                 findings.append(f"{agent}/{name}: runTimeoutSecs must be a positive integer, got {timeout!r}")
             check_single_flight(agent, name, rule, stages[stage], findings)
             check_run_token(agent, role, name, rule, findings)
-            check_reads(agent, role, ws, rule, boards, findings)
+            check_reads(agent, role, rule, boards, findings)
             pinned = ALLOWLIST.get((role, stage))
             granted = tool_names(rule.get("tools"))
             outside = [t for t in granted if not t.startswith(BOARD)]
@@ -1023,7 +1024,7 @@ def self_test(repo_root):
             {"module.python": POST_REVIEW}), "only a reviewer posts her status"),
         ("post review off code-review", reviewer, lambda c: internal(c, "plan-review")["tools"].append(
             {"module.python": POST_REVIEW}), "the pinned set is ['agency_tools.github.issue_create'"),
-        ("make without build reads", builder, lambda c: internal(c, "code-review")["githubRunToken"].__setitem__(
+        ("stage without build reads", builder, lambda c: internal(c, "code-review")["githubRunToken"].__setitem__(
             "reads", {"SC0RED/agency-tools": ["SC0RED/Agency"]}), "githubRunToken reads is"),
         # The reads a board's spec repo allows still refuse each neighbour.
         ("plan cannot read the spec", spec_builder, lambda c: internal(c, "plan")["githubRunToken"].pop("reads"),
@@ -1035,6 +1036,9 @@ def self_test(repo_root):
          f"{spec_builder}/plan: githubRunToken reads is"),
         ("reviewer reads the board", spec_team["reviewer"], set_reads("plan-review", spanned),
          f"{spec_team['reviewer']}/plan-review: githubRunToken reads is"),
+        # A plan reads what its card's repo builds against, and no more of the board.
+        ("plan without build reads", plain_builder, lambda c: internal(c, "plan")["githubRunToken"].pop("reads"),
+         f"{plain_builder}/plan: githubRunToken reads is"),
         ("plan reads with no spec repo", plain_builder, set_reads("plan", {
             repo: [r for r in plain_repos if r != repo] for repo in plain_repos}),
          f"{plain_builder}/plan: githubRunToken reads is"),
