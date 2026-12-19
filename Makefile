@@ -1,6 +1,6 @@
 .PHONY: check check-structure no-symlinks check-workspace test-sync test-stop-launchd-job test-job-path check-system-docs \
         validate-workspace tool-refs vendor-shared pyyaml sync-tools install-sync help \
-        team-db install-team-db test-team-db install-daemon daemon-health test-survival
+        team-db install-team-db test-team-db install-daemon daemon-health test-survival test-database-volume
 
 .DEFAULT_GOAL := check
 
@@ -63,7 +63,7 @@ check: check-structure check-system-docs validate-workspace tool-refs ## Every c
 # The checks that need no private sibling checkout: the subset Actions runs,
 # since this repo has no credentials for engineering-standards, agency-tools
 # or Agency.
-check-structure: no-symlinks check-workspace test-sync test-stop-launchd-job test-job-path test-team-db ## Checks that need no sibling checkout (Actions)
+check-structure: no-symlinks check-workspace test-sync test-stop-launchd-job test-job-path test-team-db test-database-volume ## Checks that need no sibling checkout (Actions)
 
 # The Agency runtime rejects a symlink that escapes the workspace root, and the
 # vendored shared docs are a real sibling directory, never a link.
@@ -116,6 +116,14 @@ test-team-db:
 	trap 'rm -rf "$$stage"' EXIT; \
 	TMPDIR="$$stage" python3 scripts/test_team_db.py >"$$stage/out" 2>&1 \
 		&& echo "test-team-db: OK" || { cat "$$stage/out"; exit 1; }
+
+# scripts/test_database_volume.sh against a fake hdiutil, diskutil and mount,
+# in a temporary directory under the repo.
+test-database-volume:
+	@stage=$$(mktemp -d "$(CURDIR)/.validate.XXXXXX") || { echo "test-database-volume: could not make a staging directory"; exit 1; }; \
+	trap 'rm -rf "$$stage"' EXIT; \
+	TMPDIR="$$stage" python3 scripts/test_database_volume.py >"$$stage/out" 2>&1 \
+		&& echo "test-database-volume: OK" || { cat "$$stage/out"; exit 1; }
 
 # Run the launchd sync job now. Only launchd runs scripts/sync_agency_tools.sh,
 # and it never starts the job while a run is alive, so syncs never overlap;
@@ -211,10 +219,10 @@ install-daemon: ## Install + (re)load an agent's daemon: AGENT=patch
 	plutil -lint -s "$$new" || { echo "install-daemon: rendered plist is invalid; nothing changed"; exit 1; }; \
 	rm -rf "$$stage" && mkdir -p "$$stage" || exit 1; \
 	{ $(call stage-workspace,$(AGENT),$$stage) && cp -R workspaces/shared "$$stage/"; } || { echo "install-daemon: could not stage the workspace; nothing changed"; exit 1; }; \
-	install -m 0755 scripts/start_daemon.sh scripts/run_on_release.sh "$$stage/" || { echo "install-daemon: could not stage the launchers; nothing changed"; exit 1; }; \
+	install -m 0755 scripts/start_daemon.sh scripts/run_on_release.sh scripts/test_database_volume.sh "$$stage/" || { echo "install-daemon: could not stage the launchers; nothing changed"; exit 1; }; \
 	command -v redis-cli >/dev/null || { echo "install-daemon: no redis-cli on PATH (the stop waits on the daemon's run slots)"; exit 1; }; \
 	AGENCY_RUNTIME_DIR="$(AGENCY_RUNTIME_DIR)" scripts/restart_stale_daemons.sh drain-stop $(AGENT) || { echo "install-daemon: $$label did not stop idle; nothing was swapped or loaded"; exit 1; }; \
-	mv "$$stage/start_daemon.sh" "$$stage/run_on_release.sh" "$(AGENCY_RUNTIME_DIR)/bin/" || exit 1; \
+	mv "$$stage/start_daemon.sh" "$$stage/run_on_release.sh" "$$stage/test_database_volume.sh" "$(AGENCY_RUNTIME_DIR)/bin/" || exit 1; \
 	for dir in $(AGENT) shared; do \
 		rm -rf "$$stage/old-$$dir"; \
 		if [ -e "$$ws/$$dir" ]; then mv "$$ws/$$dir" "$$stage/old-$$dir" || exit 1; fi; \
