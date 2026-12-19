@@ -34,7 +34,7 @@ while read -r point; do echo "/dev/disk99s1 on $point (apfs, local)"; done < "$S
 # As Postgres does: the share and library directories follow the binaries.
 PG_CONFIG = """#!/bin/sh
 root=$(cd "$(dirname "$0")/../../../.." && pwd -P)
-case $1 in --sharedir) echo "$root/share/@KEG@" ;; --pkglibdir) echo "$root/lib/@KEG@" ;; esac
+case $1 in --sharedir) echo "$root/share/@KEG@" ;; --libdir) echo "$root/lib" ;; --pkglibdir) echo "$root/lib/@KEG@" ;; esac
 """
 KEGS = ("postgresql@16", "postgresql@17")
 
@@ -67,6 +67,7 @@ class TestDatabaseVolumeTests(unittest.TestCase):
             os.makedirs(os.path.join(self.work, "share", keg, "extension"))
             open(os.path.join(self.work, "share", keg, "extension", "pg_trgm.control"), "w").close()
             os.makedirs(os.path.join(self.work, "lib", keg))
+            open(os.path.join(self.work, "lib", "libpq.dylib"), "w").close()
         # An older Postgres already on the job's PATH, as Homebrew leaves one.
         write_tool(os.path.join(self.work, "bin", "initdb"), "#!/bin/sh\n")
         for tool, body in (("hdiutil", HDIUTIL), ("diskutil", DISKUTIL), ("mount", MOUNT)):
@@ -98,6 +99,8 @@ class TestDatabaseVolumeTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(self.volume, keg, "bin", "initdb")))
             self.assertTrue(os.path.isfile(os.path.join(self.volume, "share", keg, "extension", "pg_trgm.control")))
             self.assertTrue(os.path.isdir(os.path.join(self.volume, "lib", keg)))
+        # The copy's bin is first on PATH, so pg_config --libdir must lead to libpq.
+        self.assertTrue(os.path.isfile(os.path.join(self.volume, "lib", "libpq.dylib")))
         self.assertTrue(os.path.exists(os.path.join(self.volume, ".ready")))
         self.assertEqual(self.hdiutil_calls("detach"), [])
 

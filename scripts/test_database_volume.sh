@@ -55,7 +55,9 @@ fi
 # layout (Cellar/<keg>/<version>/bin); a flat copy still reads them from the
 # SSD. So each keg goes to its Cellar place, the share and library directories
 # the copy then names are filled from the ones the install names, and
-# <volume>/<keg> links to the copy for agent.env to point at.
+# <volume>/<keg> links to the copy for agent.env to point at. The library
+# directory is among them because the copy's bin is first on a run's PATH: a
+# client that asks pg_config where libpq is (psycopg does) must find it there.
 for keg in $KEGS; do
   [ -e "$mount_point/$keg" ] && continue
   source_dir=$(cd "$OPT/$keg" && pwd -P)
@@ -63,7 +65,7 @@ for keg in $KEGS; do
   rm -rf "$copy"
   mkdir -p "$(dirname "$copy")"
   cp -R "$source_dir" "$copy" || fail "could not copy $keg onto $mount_point"
-  for kind in sharedir pkglibdir; do
+  for kind in sharedir libdir pkglibdir; do
     from=$("$source_dir/bin/pg_config" "--$kind")
     to=$("$copy/bin/pg_config" "--$kind")
     case $to in "$mount_point"/*) ;; *) fail "the copy of $keg still names $to for its $kind" ;; esac
