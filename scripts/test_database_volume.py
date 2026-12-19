@@ -40,6 +40,9 @@ def write_tool(path, body):
     os.chmod(path, 0o755)
 
 
+# The script is the team Mac's: lockf(1) is BSD's, so the Linux runner that
+# runs check-structure has nothing to run it with.
+@unittest.skipUnless(shutil.which("lockf"), "macOS only: needs lockf(1)")
 class TestDatabaseVolumeTests(unittest.TestCase):
     def setUp(self):
         # Scratch under the repo (gitignored .validate.*/), never the boot disk.
@@ -50,6 +53,8 @@ class TestDatabaseVolumeTests(unittest.TestCase):
         for keg in KEGS:
             os.makedirs(os.path.join(self.work, "opt", keg, "bin"))
             write_tool(os.path.join(self.work, "opt", keg, "bin", "initdb"), "#!/bin/sh\n")
+        # An older Postgres already on the job's PATH, as Homebrew leaves one.
+        write_tool(os.path.join(self.work, "bin", "initdb"), "#!/bin/sh\n")
         for tool, body in (("hdiutil", HDIUTIL), ("diskutil", DISKUTIL), ("mount", MOUNT)):
             write_tool(os.path.join(self.work, "bin", tool), body)
         self.env = {

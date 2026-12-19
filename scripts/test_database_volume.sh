@@ -40,7 +40,7 @@ for keg in $KEGS; do
 done
 
 device=
-reclaim() { [ -z "$device" ] || hdiutil detach "$device" -force >/dev/null 2>&1 || true; }
+reclaim() { [ -z "$device" ] || hdiutil detach "$device" -force >/dev/null || printf 'test-database-volume: could not detach %s; detach it by hand\n' "$device" >&2; }
 trap reclaim EXIT
 
 if ! mounted; then
