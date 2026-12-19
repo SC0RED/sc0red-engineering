@@ -40,6 +40,8 @@ export OP_LOAD_DESKTOP_APP_SETTINGS=false
 if [ -n "${TEST_DATABASE_VOLUME:-}" ]; then
   "$RUNTIME/bin/test_database_volume.sh" "$TEST_DATABASE_VOLUME" || fail "no test database volume $TEST_DATABASE_VOLUME"
   mkdir -p -m 0700 "$WITH_TEST_DATABASE_ROOT" || fail "could not make $WITH_TEST_DATABASE_ROOT"
+  # A wrapper that finds Postgres by PATH starts the copy too.
+  export PATH="$WITH_TEST_DATABASE_SEARCH:$PATH"
 fi
 
 printf 'start-daemon: %s starting %s on port %s on release %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$agent" "$PORT" "$(readlink "$RUNTIME/current")"

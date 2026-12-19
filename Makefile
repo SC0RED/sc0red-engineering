@@ -1,6 +1,6 @@
 .PHONY: check check-structure no-symlinks check-workspace test-sync test-stop-launchd-job test-job-path check-system-docs \
         validate-workspace tool-refs vendor-shared pyyaml sync-tools install-sync help \
-        team-db install-team-db test-team-db install-daemon daemon-health test-survival
+        team-db install-team-db test-team-db install-daemon daemon-health test-survival test-database-volume
 
 .DEFAULT_GOAL := check
 

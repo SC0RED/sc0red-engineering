@@ -11,9 +11,10 @@
 # agent whose agent.env names TEST_DATABASE_VOLUME; the volume lasts until a
 # reboot and nothing detaches it.
 #
-# One volume: the daemons start together at login, so the check and the
-# attach are under one lock. A volume that is mounted and marked ready is
-# left alone.
+# One volume: the daemons start together at login, so the whole of this runs
+# under lockf(1), a lock the kernel drops when its holder exits. A volume that
+# is mounted and marked ready is left alone. A setup that fails detaches the
+# device it attached, so a retried start begins from nothing.
 set -euo pipefail
 
 RUNTIME=${AGENCY_RUNTIME_DIR:-/Volumes/SSD/agency-runtime}
@@ -23,30 +24,24 @@ OPT=${TEST_DATABASE_POSTGRES_OPT:-/usr/local/opt}
 KEGS=${TEST_DATABASE_POSTGRES_KEGS:-postgresql@16 postgresql@17}
 fail() { printf 'test-database-volume: %s\n' "$*" >&2; exit 1; }
 
-[ "$#" -eq 1 ] && [ -n "$1" ] || fail "usage: test_database_volume.sh <volume name>"
-name=$1
+if [ "${1:-}" != --locked ]; then
+  [ "$#" -eq 1 ] && [ -n "$1" ] || fail "usage: test_database_volume.sh <volume name>"
+  exec lockf -t 120 "$RUNTIME/test-database-volume.lock" "$0" --locked "$1"
+fi
+name=$2
 mount_point="$VOLUMES/$name"
-lock="$RUNTIME/test-database-volume.lock"
 
 mounted() { mount | grep -qF " on $mount_point ("; }
 
-# The lock is a directory holding its owner's pid: mkdir is atomic, and a lock
-# whose owner is gone (a start killed mid-way) is taken over.
-held=
-for _ in $(seq 1 120); do
-  if mkdir "$lock" 2>/dev/null; then held=1; break; fi
-  holder=$(cat "$lock/pid" 2>/dev/null || true)
-  if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-    rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true
-    continue
-  fi
-  sleep 1
-done
-[ -n "$held" ] || fail "another start has held $lock for two minutes"
-trap 'rm -f "$lock/pid"; rmdir "$lock"' EXIT
-echo $$ > "$lock/pid"
-
 if mounted && [ -e "$mount_point/.ready" ]; then exit 0; fi
+
+for keg in $KEGS; do
+  [ -d "$OPT/$keg" ] || fail "no $OPT/$keg to copy (brew install $keg)"
+done
+
+device=
+reclaim() { [ -z "$device" ] || hdiutil detach "$device" -force >/dev/null 2>&1 || true; }
+trap reclaim EXIT
 
 if ! mounted; then
   device=$(hdiutil attach -nomount "ram://$((SIZE_MIB * 2048))" | awk '{print $1; exit}')
@@ -55,16 +50,15 @@ if ! mounted; then
   mounted || fail "$device was formatted but $mount_point is not mounted"
 fi
 
-# The volume is new (or its first setup was cut short before .ready): nothing
-# on it is in use yet, so a keg is copied only where there is none.
+# Not ready, so no run is using it yet: each keg is copied beside its place
+# and renamed in, over whatever a setup that was killed left there.
 for keg in $KEGS; do
-  [ -d "$OPT/$keg" ] || continue
   [ -d "$mount_point/$keg" ] && continue
   source_dir=$(cd "$OPT/$keg" && pwd -P)
-  staging=$(mktemp -d "$mount_point/.copying.XXXXXX")
-  cp -R "$source_dir" "$staging/$keg" || fail "could not copy $keg onto $mount_point"
-  mv "$staging/$keg" "$mount_point/$keg"
-  rmdir "$staging"
+  rm -rf "$mount_point/$keg.copying"
+  cp -R "$source_dir" "$mount_point/$keg.copying" || fail "could not copy $keg onto $mount_point"
+  mv "$mount_point/$keg.copying" "$mount_point/$keg"
 done
 touch "$mount_point/.ready"
+device=
 printf 'test-database-volume: %s ready (%s MiB)\n' "$mount_point" "$SIZE_MIB"
