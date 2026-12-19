@@ -67,8 +67,8 @@ for keg in $KEGS; do
     from=$("$source_dir/bin/pg_config" "--$kind")
     to=$("$copy/bin/pg_config" "--$kind")
     case $to in "$mount_point"/*) ;; *) fail "the copy of $keg still names $to for its $kind" ;; esac
-    [ -e "$to" ] && continue
     mkdir -p "$(dirname "$to")"
+    rm -rf "$to"
     cp -RL "$from" "$to" || fail "could not copy $keg's $kind onto $mount_point"
   done
   ln -s "Cellar/$keg/$(basename "$source_dir")" "$mount_point/$keg"
