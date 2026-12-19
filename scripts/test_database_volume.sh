@@ -50,14 +50,28 @@ if ! mounted; then
   mounted || fail "$device was formatted but $mount_point is not mounted"
 fi
 
-# Not ready, so no run is using it yet: each keg is copied beside its place
-# and renamed in, over whatever a setup that was killed left there.
+# Not ready, so no run is using it yet. Postgres finds its share and library
+# directories from where its binaries are only when the copy keeps Homebrew's
+# layout (Cellar/<keg>/<version>/bin); a flat copy still reads them from the
+# SSD. So each keg goes to its Cellar place, the share and library directories
+# the copy then names are filled from the ones the install names, and
+# <volume>/<keg> links to the copy for agent.env to point at.
 for keg in $KEGS; do
-  [ -d "$mount_point/$keg" ] && continue
+  [ -e "$mount_point/$keg" ] && continue
   source_dir=$(cd "$OPT/$keg" && pwd -P)
-  rm -rf "$mount_point/$keg.copying"
-  cp -R "$source_dir" "$mount_point/$keg.copying" || fail "could not copy $keg onto $mount_point"
-  mv "$mount_point/$keg.copying" "$mount_point/$keg"
+  copy="$mount_point/Cellar/$keg/$(basename "$source_dir")"
+  rm -rf "$copy"
+  mkdir -p "$(dirname "$copy")"
+  cp -R "$source_dir" "$copy" || fail "could not copy $keg onto $mount_point"
+  for kind in sharedir pkglibdir; do
+    from=$("$source_dir/bin/pg_config" "--$kind")
+    to=$("$copy/bin/pg_config" "--$kind")
+    case $to in "$mount_point"/*) ;; *) fail "the copy of $keg still names $to for its $kind" ;; esac
+    [ -e "$to" ] && continue
+    mkdir -p "$(dirname "$to")"
+    cp -RL "$from" "$to" || fail "could not copy $keg's $kind onto $mount_point"
+  done
+  ln -s "Cellar/$keg/$(basename "$source_dir")" "$mount_point/$keg"
 done
 touch "$mount_point/.ready"
 device=

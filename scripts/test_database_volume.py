@@ -31,6 +31,11 @@ MOUNT = """#!/bin/sh
 [ -f "$STATE/mounted" ] || exit 0
 while read -r point; do echo "/dev/disk99s1 on $point (apfs, local)"; done < "$STATE/mounted"
 """
+# As Postgres does: the share and library directories follow the binaries.
+PG_CONFIG = """#!/bin/sh
+root=$(cd "$(dirname "$0")/../../../.." && pwd -P)
+case $1 in --sharedir) echo "$root/share/@KEG@" ;; --pkglibdir) echo "$root/lib/@KEG@" ;; esac
+"""
 KEGS = ("postgresql@16", "postgresql@17")
 
 
@@ -50,9 +55,18 @@ class TestDatabaseVolumeTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.work)
         for directory in ("bin", "state", "volumes", "runtime"):
             os.makedirs(os.path.join(self.work, directory))
+        # Homebrew's layout: the keg in the Cellar, opt/<keg> linking to it, and
+        # the share and library directories Postgres names outside the keg.
+        os.makedirs(os.path.join(self.work, "opt"))
         for keg in KEGS:
-            os.makedirs(os.path.join(self.work, "opt", keg, "bin"))
-            write_tool(os.path.join(self.work, "opt", keg, "bin", "initdb"), "#!/bin/sh\n")
+            cellar = os.path.join(self.work, "Cellar", keg, "1.0")
+            os.makedirs(os.path.join(cellar, "bin"))
+            write_tool(os.path.join(cellar, "bin", "initdb"), "#!/bin/sh\n")
+            write_tool(os.path.join(cellar, "bin", "pg_config"), PG_CONFIG.replace("@KEG@", keg))
+            os.symlink(os.path.join("..", "Cellar", keg, "1.0"), os.path.join(self.work, "opt", keg))
+            os.makedirs(os.path.join(self.work, "share", keg, "extension"))
+            open(os.path.join(self.work, "share", keg, "extension", "pg_trgm.control"), "w").close()
+            os.makedirs(os.path.join(self.work, "lib", keg))
         # An older Postgres already on the job's PATH, as Homebrew leaves one.
         write_tool(os.path.join(self.work, "bin", "initdb"), "#!/bin/sh\n")
         for tool, body in (("hdiutil", HDIUTIL), ("diskutil", DISKUTIL), ("mount", MOUNT)):
@@ -82,6 +96,8 @@ class TestDatabaseVolumeTests(unittest.TestCase):
         self.assertEqual(self.hdiutil_calls("attach"), ["attach -nomount ram://4194304"])
         for keg in KEGS:
             self.assertTrue(os.path.isfile(os.path.join(self.volume, keg, "bin", "initdb")))
+            self.assertTrue(os.path.isfile(os.path.join(self.volume, "share", keg, "extension", "pg_trgm.control")))
+            self.assertTrue(os.path.isdir(os.path.join(self.volume, "lib", keg)))
         self.assertTrue(os.path.exists(os.path.join(self.volume, ".ready")))
         self.assertEqual(self.hdiutil_calls("detach"), [])
 
@@ -92,14 +108,14 @@ class TestDatabaseVolumeTests(unittest.TestCase):
 
     def test_a_ready_volume_is_left_alone(self):
         self.assertEqual(self.start().wait(), 0)
-        marker = os.path.join(self.volume, "postgresql@16", "kept")
+        marker = os.path.join(self.volume, "share", "postgresql@16", "kept")
         open(marker, "w").close()
         self.assertEqual(self.start().wait(), 0)
         self.assertEqual(len(self.hdiutil_calls("attach")), 1)
         self.assertTrue(os.path.exists(marker))
 
     def test_a_missing_keg_fails_the_start_before_anything_is_attached(self):
-        shutil.rmtree(os.path.join(self.work, "opt", "postgresql@17"))
+        os.unlink(os.path.join(self.work, "opt", "postgresql@17"))
         start = self.start()
         self.assertEqual(start.wait(), 1)
         self.assertIn("postgresql@17", start.stderr.read())
