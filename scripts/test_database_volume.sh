@@ -19,7 +19,10 @@ set -euo pipefail
 
 RUNTIME=${AGENCY_RUNTIME_DIR:-/Volumes/SSD/agency-runtime}
 VOLUMES=${TEST_DATABASE_VOLUME_ROOT:-/Volumes}
-SIZE_MIB=${TEST_DATABASE_VOLUME_MIB:-2048}
+# 8 GiB: the two Postgres copies take 1.1 GiB before any cluster starts, and
+# two suites at once (Agency and NeuroBloom) filled what 2 GiB left over
+# (Agency#1317). A RAM volume uses memory only for what is written to it.
+SIZE_MIB=${TEST_DATABASE_VOLUME_MIB:-8192}
 OPT=${TEST_DATABASE_POSTGRES_OPT:-/usr/local/opt}
 KEGS=${TEST_DATABASE_POSTGRES_KEGS:-postgresql@16 postgresql@17}
 fail() { printf 'test-database-volume: %s\n' "$*" >&2; exit 1; }

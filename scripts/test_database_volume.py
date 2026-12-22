@@ -94,7 +94,7 @@ class TestDatabaseVolumeTests(unittest.TestCase):
 
     def test_makes_the_volume_with_the_postgres_copies(self):
         self.assertEqual(self.start().wait(), 0)
-        self.assertEqual(self.hdiutil_calls("attach"), ["attach -nomount ram://4194304"])
+        self.assertEqual(self.hdiutil_calls("attach"), ["attach -nomount ram://16777216"])
         for keg in KEGS:
             self.assertTrue(os.path.isfile(os.path.join(self.volume, keg, "bin", "initdb")))
             self.assertTrue(os.path.isfile(os.path.join(self.volume, "share", keg, "extension", "pg_trgm.control")))
