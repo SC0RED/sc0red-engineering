@@ -70,7 +70,7 @@ On a two-PR hotfix pair, if the companion PR is not merged yet, stop here; that 
 
 An ordinary card (not a hotfix: its hotfix pair above is empty) skips this step, in every repo. The board moves the card to Deployed to Development when the change is served there, and the lead verifies it then from the card's Steps to Verify. For such a card this stage ends at the merge: go to step 5, do not wait for a deploy, and never block the card because none came.
 
-Only a hotfix card does this step, in any repo. In this stage you never sign in to a shared environment or write to one to check a change, hotfix or not: a builder's walk leaves records there and hides the state the lead's verification starts from. What you show here is what can be read: the deploy's result, the logs, and behavior that needs no sign-in.
+Only a hotfix card does this step, in any repo. In this stage you never sign in to a shared environment's product, as a person or as a test account, or write to it to check a change, hotfix or not (reading a host's deploy record or logs, as below, is not that): a builder's walk leaves records there and hides the state the lead's verification starts from. What you show here is what can be read: the deploy's result, the logs, and behavior that needs no sign-in.
 
 Watch the deploy workflow the merge started until it completes (`gh run watch`). If it fails, call `board_block` for the lead with the failing step in `reason` and the log in `log_tail`.
 
