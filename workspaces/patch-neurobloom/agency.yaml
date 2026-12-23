@@ -263,8 +263,8 @@ routing:
 
       # Code Review, after Scarlett's status is green on the head (the sweep
       # sends her each new head first). CI failures and review threads are
-      # fixed in the same PR; then merge through the gate, watch the deploy
-      # until the product works, then board.merged. board.block on failure.
+      # fixed in the same PR; then merge through the gate, then board.merged.
+      # Only a hotfix card watches its deploy first. board.block on failure.
       - name: code-review
         condition:
           equals: { field: taskType, value: code-review }
