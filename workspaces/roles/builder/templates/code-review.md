@@ -68,9 +68,9 @@ On a two-PR hotfix pair, if the companion PR is not merged yet, stop here; that 
 
 ## 4. Deploy and show it working
 
-One kind of card skips this step: an ordinary card (not a hotfix: its hotfix pair above is empty) in SC0RED/winston-agency, SC0RED/agency-tools or SC0RED/Agency. Those three repos are deployed together as one runtime, by a nightly deploy that carries every change merged since the last one, and a person verifies the change after it from the card's Steps to Verify. For such a card this stage ends at the merge: go to step 5, do not wait for the runtime's deploy, and never block the card because none came.
+An ordinary card (not a hotfix: its hotfix pair above is empty) skips this step, in every repo. Ordinary changes are deployed once a night, by a deploy that carries every change merged since the last one, and the lead verifies the change after it from the card's Steps to Verify. For such a card this stage ends at the merge: go to step 5, do not wait for a deploy, and never block the card because none came. Never sign in to development or write to it to check your own change: a builder's walk leaves records there and hides the state the lead's verification starts from.
 
-Every other card does this step: a hotfix card in any repo, and any card in another repo.
+Only a hotfix card does this step, in any repo.
 
 Watch the deploy workflow the merge started until it completes (`gh run watch`). If it fails, call `board_block` for the lead with the failing step in `reason` and the log in `log_tail`.
 
